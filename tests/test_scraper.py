@@ -158,7 +158,13 @@ class TestConvertLists:
         out = _linkify_section_refs("sections 3 and 4 years", "11", {"3", "4"})
         assert "[[act-11#^sec-3" in out and "sec-4" not in out
 
-    def test_inserted_and_doubled_markers_are_list_items(self):
+    def test_a_list_item_number_on_the_next_line_is_not_a_section(self):
+        from bdlaw_scraper.scraper import _linkify_section_refs
+
+        text = "1. commits a breach of a rule made under section 2, or\n2. imports without a licence under section 3, or\n3. breaks a condition"
+        out = _linkify_section_refs(text, "114", {"2", "3"})
+        assert "\n2. imports" in out and "\n3. breaks" in out
+        assert out.count("sec-2") == 1 and out.count("sec-3") == 1
         from bdlaw_scraper.scraper import _classify_item, _item_marker
 
         assert _classify_item("(3B) text") == "decimal" and _item_marker("(3B) text") == "(3B)"
@@ -771,3 +777,97 @@ def test_bengali_explanation_inside_a_quoted_amendment_is_not_a_callout():
 
     doc = "প্রতিস্থাপিত হইবে, যথা:- “রেস্তোরাঁ:\nব্যাখ্যা: “রেস্তোরাঁ” অর্থ কোন স্থান”"
     assert _convert_single_callout(doc, _RE_EXPL_SINGLE, _RE_EXPL_NUMBERED, "Explanation") == doc
+
+
+def test_first_subclause_after_a_quoted_section_title_gets_its_own_line():
+    from bdlaw_scraper.scraper import _split_heading_before_first_subclause as split
+
+    t = "77A. Applicability of this Act to digitized registration system.-(1) Notwithstanding anything.\n\n(2) For carrying out."
+    assert split(t).split("\n")[:3] == ["77A. Applicability of this Act to digitized registration system.", "", "(1) Notwithstanding anything."]
+    assert split("“80. Fees etc. payable on presentation. (1) All fees.\n\n(2) The Government.").startswith("“80. Fees etc. payable on presentation.\n\n(1) All fees.")
+    lone = "4. Short title. (1) This Act applies to all."
+    assert split(lone) == lone
+
+
+@pytest.mark.parametrize(
+    "h3, title, num",
+    [
+        ('<span class="footnote" title="x"><sup>1</sup></span>[বাংলাদেশ পেটেন্ট আইন, ২০২২', "বাংলাদেশ পেটেন্ট আইন, ২০২২", 1),
+        ("1[শরীয়তপুর কৃষি বিশ্ববিদ্যালয়] আইন, ২০২৩", "শরীয়তপুর কৃষি বিশ্ববিদ্যালয় আইন, ২০২৩", 1),
+        ("THE <sup>1</sup>[***] SATI REGULATION, 1829", "THE SATI REGULATION, 1829", 1),
+        ("ইউনিভার্সিটি অব ফ্রন্টিয়ার টেকনোলজি, বাংলাদেশ] আইন, ২০১৬", "ইউনিভার্সিটি অব ফ্রন্টিয়ার টেকনোলজি, বাংলাদেশ আইন, ২০১৬", None),
+        ("THE 1[ * * * ] WILLS REGULATION, 1799", "THE WILLS REGULATION, 1799", 1),
+        ("7The Penal Code", "The Penal Code", 7),
+        ("1*বাংলাদেশ শিল্পকলা একাডেমি আইন, ১৯৮৯", "বাংলাদেশ শিল্পকলা একাডেমি আইন, ১৯৮৯", 1),
+    ],
+)
+def test_act_title_drops_footnote_digit_and_stray_brackets(h3, title, num):
+    from bdlaw_scraper.scraper import parse_act_title, _extract_title_footnote_num
+
+    soup = BeautifulSoup(f'<section class="bg-act-section"><h3>{h3}</h3></section>', "html.parser")
+    assert parse_act_title(soup) == title
+    assert _extract_title_footnote_num(soup) == num
+
+
+def test_a_case_ending_after_an_act_link_goes_inside_the_link():
+    from bs4 import BeautifulSoup
+
+    from bdlaw_scraper.scraper import _tag_to_md_text
+
+    def md(html):
+        return _tag_to_md_text(BeautifulSoup(html, "html.parser").p).strip()
+
+    link = '<a href="http://bdlaws.minlaw.gov.bd/act-957.html">গণপ্রজাতন্ত্রী বাংলাদেশের সংবিধান</a>'
+    assert md(f"<p>যেহেতু {link}ের ৮৫ অনুচ্ছেদ</p>") == "যেহেতু [[act-957\\|গণপ্রজাতন্ত্রী বাংলাদেশের সংবিধানের]] ৮৫ অনুচ্ছেদ"
+    assert md(f"<p>{link}ে সকল</p>").startswith("[[act-957\\|গণপ্রজাতন্ত্রী বাংলাদেশের সংবিধানে]]")
+    # a glued separate word is not an ending
+    assert md(f"<p>{link}রহিতক্রমে</p>") == "[[act-957\\|গণপ্রজাতন্ত্রী বাংলাদেশের সংবিধান]]রহিতক্রমে"
+
+
+def test_a_sub_clause_marker_without_a_space_is_a_list_item():
+    from bdlaw_scraper.scraper import _split_inline_list_items
+
+    # glued to the sentence before it, with an amendment footnote mark
+    assert _split_inline_list_items("(2) Measures. [^18](3)The State shall endeavour.") == "(2) Measures.\n[^18](3) The State shall endeavour."
+    # the marker alone at the start of a line
+    assert _split_inline_list_items("(1)The Government may act.") == "(1) The Government may act."
+    # a sentence that merely mentions a clause is untouched
+    assert _split_inline_list_items("See Art. 5(3) of the Act. Then (a) applies.") == "See Art. 5(3) of the Act. Then (a) applies."
+
+
+def test_a_footnote_number_glued_to_a_heading_becomes_a_reference():
+    from bdlaw_scraper.scraper import _unglue_footnote
+
+    assert _unglue_footnote("84Part IXA") == ("Part IXA", "[^84]")
+    assert _unglue_footnote("32Chapter I") == ("Chapter I", "[^32]")
+    assert _unglue_footnote("Part I") == ("Part I", "")
+    assert _unglue_footnote("3A") == ("3A", "")
+
+
+def test_two_sections_omitted_together_share_one_numbered_heading():
+    from bdlaw_scraper.scraper import _secnum_to_block_id, _strip_leading_section_num, extract_section_number
+
+    assert extract_section_number("23.-24. [Omitted by section 3 of the Act.]") == "23-24"
+    assert _strip_leading_section_num("23.-24. [Omitted by section 3]").startswith("[Omitted")
+    assert _secnum_to_block_id("23-24") == "23-24"
+    assert extract_section_number("24. Omitted") == "24"
+
+
+def test_act_number_and_year_become_metadata():
+    from bs4 import BeautifulSoup
+
+    from bdlaw_scraper.scraper import _build_yaml_frontmatter, _ref_aliases, _roman_to_int, parse_act_ref
+
+    def ref(h4):
+        return parse_act_ref(BeautifulSoup(f'<section class="bg-act-section"><h3>T</h3><h4>{h4}</h4></section>', "html.parser"))
+
+    assert ref("( ACT NO. VIII OF 1851 )") == {"kind": "Act", "no": "VIII", "value": 8, "year": 1851, "citation": "Act No. VIII of 1851"}
+    assert ref("( Ordinance NO. VI OF 1943 )")["citation"] == "Ordinance No. VI of 1943"
+    assert ref("( PRESIDENT'S ORDER NO. 28 OF 1973 )")["citation"] == "President's Order No. 28 of 1973"
+    assert ref("(BENGAL REGULATION XIX OF 1810)")["citation"] == "Bengal Regulation No. XIX of 1810"
+    assert ref("( ২০১২ সনের ২৭ নং আইন )") == {"kind": "Act", "no": "27", "value": 27, "year": 2012, "citation": "Act No. 27 of 2012"}
+    assert ref("( ২০২৫ সনের ১৩ নং অধ্যাদেশ )")["kind"] == "Ordinance"
+    assert ref("no number here") is None and _roman_to_int("XLV") == 45
+    assert "VIII of 1851" in _ref_aliases(ref("( ACT NO. VIII OF 1851 )")) and "8 of 1851" in _ref_aliases(ref("( ACT NO. VIII OF 1851 )"))
+    fm = _build_yaml_frontmatter("The X Act, 1851", "u", ["Legal"], act_number="1", act_ref=ref("( ACT NO. VIII OF 1851 )"))
+    assert 'act_citation: "Act No. VIII of 1851"' in fm and "act_no_value: 8" in fm and "aliases:" in fm

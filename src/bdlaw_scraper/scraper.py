@@ -302,6 +302,8 @@ RE_BN_DECIMAL_ITEM = re.compile(r"^\(([০-৯]+[" + _BN_CONS + r"]{0,2})\)\s+(.
 RE_BN_VOWEL_ITEM = re.compile(r"^\(([" + _BN_VOWELS + r"])\)\s+(.*)", re.DOTALL)
 
 _SECNUM_CORE = r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)?(?:\.[A-Za-z0-9]+)?"
+# "23.-24. [Omitted]": two sections omitted together share one heading (the site prints "-24. [Omitted]" as its title)
+RE_SECTION_NUM_RANGE = re.compile(r"^(\d+[A-Za-z]{0,2})\.\s*[-–]\s*(\d+[A-Za-z]{0,2})\.(?=\s|$|[\[(])\s*")
 RE_SECTION_NUM_BRACKET = re.compile(rf"^\[({_SECNUM_CORE})\s*\.\s*\]?\s*")
 RE_SECTION_NUM_PLAIN = re.compile(rf"^({_SECNUM_CORE})\.(?:\s+|$)")
 RE_SECTION_NUM_CLAUSE = re.compile(rf"^({_SECNUM_CORE})\.[\(\[]([A-Za-z0-9]+)[\)\]]")
@@ -368,6 +370,34 @@ _RE_ISOLATED_LABEL = re.compile(
 )
 _RE_ANNOTATION_BRACKETS_PREAMBLE = re.compile(r"(?<!\[)\[(?!\[)(?!\*\s*\*)([^\[\]]*)\](?!\])", re.DOTALL)  # never a [[wikilink]]
 _RE_BDLAWS_ACT = re.compile(r"https?://bdlaws\.minlaw\.gov\.bd/act-(\d+)\.html")
+# A Bengali case ending the source leaves outside the link anchor ("সংবিধান</a>ের"). A dependent vowel sign cannot
+# start a word, so the ending belongs inside the link text: "[[..|সংবিধানের]]".
+# A footnote number the source glues to the front of a heading ("84Part IXA", "32Chapter I"): it is the reference
+# to the footnote, not part of the name. Returns the text without it and the "[^84]" reference ("" when none).
+_RE_GLUED_FOOTNOTE = re.compile(r"^(\d{1,3})(?=[A-Za-z]{4})")
+
+
+def _unglue_footnote(text: str) -> tuple[str, str]:
+    m = _RE_GLUED_FOOTNOTE.match(text)
+    return (text[m.end() :], f"[^{m.group(1)}]") if m else (text, "")
+
+
+_RE_CASE_ENDING = re.compile(r"[ি-ৌ][ঀ-৿]*(?![ঀ-৿])")
+
+
+def _act_link_ending(node: object) -> int:
+    """Length of the case ending that follows an act link and belongs inside it, else 0."""
+    nxt = getattr(node, "next_sibling", None)
+    if not isinstance(nxt, NavigableString):
+        return 0
+    m = _RE_CASE_ENDING.match(str(nxt))
+    return m.end() if m else 0
+
+
+def _is_act_link(node: object) -> bool:
+    if getattr(node, "name", None) != "a":
+        return False
+    return bool(_RE_BDLAWS_ACT.match(urljoin(BASE_URL, str(node.get("href", "")))))  # type: ignore[attr-defined]
 _RE_FN_PREFIX = re.compile(r"^(\[\^\d+\])")
 _RE_RESIDUAL_HTML = re.compile(r"</?(li|ol|ul|p|div|span|br)[^>]*>", re.IGNORECASE)
 
@@ -400,9 +430,12 @@ _RE_REPEALED_INLINE = re.compile(r"\b(Repealed by [^.;\n]*[.;])")
 _SEC_NUM = r"\d+[A-Za-zক-হ]?(?:-[A-Za-z0-9]+)?"
 # "section 64" or a list such as "sections 64, 65, 66 and 445" / "sections 3 or 4" / "sections 5 to 9".
 # A number after the first must not be a quantity ("sections 3 and 4 years").
+# Horizontal whitespace: a reference list never runs across a line break, so a list-item number at the start
+# of the next line ("section 2, or\n2. imports ...") is not read as one more section of the list.
+_HS = r"[^\S\n]"
 _RE_SECTION_REF = re.compile(
     rf"(?<!sub-)\b(sections?)\s+({_SEC_NUM}\b"
-    rf"(?:(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or|to)\s+){_SEC_NUM}\b"
+    rf"(?:(?:{_HS}*,{_HS}*(?:(?:and|or){_HS}+)?|{_HS}+(?:and|or|to){_HS}+){_SEC_NUM}\b"
     r"(?!\s+(?:years?|months?|days?|weeks?|times?|per\s*cent|percent|taka|rupees|hundred)))*)"
     r"(?P<tail>(?:\([A-Za-z0-9]{1,4}\))*)",
     re.IGNORECASE,
@@ -418,12 +451,12 @@ _BN_TAIL = (
 _RE_SECTION_REF_BN = re.compile(
     r"(?<!উপ-)(?<!উপ)(ধারাসমূহ|ধারা|অনুচ্ছেদসমূহ|অনুচ্ছেদ|বিধিসমূহ|বিধি|প্রবিধানসমূহ|প্রবিধান)"
     rf"\s+({_SEC_NUM}"
-    rf"(?:(?:\s*,\s*|\s+(?:ও|এবং|বা|হইতে)\s+){_SEC_NUM}"
+    rf"(?:(?:{_HS}*,{_HS}*|{_HS}+(?:ও|এবং|বা|হইতে){_HS}+){_SEC_NUM}"
     r"(?!\s*(?:বৎসর|বছর|মাস|দিন|টাকা|শতাংশ|জন|টি))\b)*)" + _BN_TAIL
 )
 # Number first: "৫ ধারা", "৬ ও ৭ ধারার", "১২ নং ধারা". "ধারাবাহিক" (continuous) is not a section.
 _RE_SECTION_REF_BN_POST = re.compile(
-    rf"(?<![\d\w])(?P<nums>{_SEC_NUM}(?:(?:\s*,\s*|\s+(?:ও|এবং|বা)\s+){_SEC_NUM})*)\s*(?:নং\s+)?"
+    rf"(?<![\d\w])(?P<nums>{_SEC_NUM}(?:(?:{_HS}*,{_HS}*|{_HS}+(?:ও|এবং|বা){_HS}+){_SEC_NUM})*)\s*(?:নং\s+)?"
     r"(?P<word>ধারা(?:সমূহ)?)(?:র|য়|য়ের|বলে|টি|গুলি)?(?![ঀ-৿])"
 )
 _RE_DEFINITION = re.compile(
@@ -778,7 +811,11 @@ def _tag_to_md_text(node: object, scraper: Optional[Scraper] = None) -> str:
     @return         Markdown string representation of the node subtree.
     """
     if isinstance(node, NavigableString):
-        return unicodedata.normalize("NFC", str(node))
+        s = str(node)
+        prev = node.previous_sibling
+        if prev is not None and _is_act_link(prev):
+            s = s[_act_link_ending(prev) :]
+        return unicodedata.normalize("NFC", s)
     if not hasattr(node, "name") or not node.name:
         return ""
     if node.name == "br":
@@ -794,6 +831,9 @@ def _tag_to_md_text(node: object, scraper: Optional[Scraper] = None) -> str:
             m = _RE_BDLAWS_ACT.match(full_href)
             if m:
                 clean_text = re.sub(r"[\].]+$", "", text).strip()
+                end = _act_link_ending(node)
+                if end:
+                    clean_text += str(node.next_sibling)[:end]  # type: ignore[union-attr]
                 return f"[[act-{m.group(1)}\\|{clean_text}]]"
             if re.fullmatch(r"\d+", text):
                 return f"[{text}]"
@@ -835,6 +875,8 @@ def _secnum_to_block_id(num: str) -> str:
     @param num  Raw section number string (may contain Bengali digits/letters).
     @return     Lowercase ASCII block ID suitable for ^sec-<id> anchors.
     """
+    if re.fullmatch(r"\d+[A-Za-z]{0,2}-\d+[A-Za-z]{0,2}", num):
+        return num.lower()  # a range of sections keeps its hyphen: "23-24"
     result = num.translate(BENGALI_DIGIT_MAP)
     result = "".join(_BN_LETTER_TO_LATIN.get(ch, ch) for ch in result)
     return re.sub(r"[^a-z0-9]", "", result.lower())
@@ -859,6 +901,9 @@ def extract_section_number(raw_text: str) -> Optional[str]:
     stripped = re.sub(r"^[.\s]+", "", cleaned.lstrip())
     if stripped.startswith("[") and stripped.endswith("]"):
         stripped = stripped[1:-1].lstrip()
+    rng = RE_SECTION_NUM_RANGE.match(stripped)
+    if rng:
+        return f"{rng.group(1)}-{rng.group(2)}"
     for pat in (
         RE_BN_SECTION_NUM_BRACKET,
         RE_BN_SECTION_NUM_PLAIN,
@@ -1034,6 +1079,27 @@ def parse_toc(soup: BeautifulSoup, base: str) -> dict[str, str]:
     return section_map
 
 
+# "1[Title", "THE 1[***] X", "1[A B] C": the site puts the footnote digit in front of
+# a bracket that is often unbalanced (closing bracket missing or stray)
+_RE_TITLE_OMITTED = re.compile(r"\s*\d{1,4}\s*\[\s*(?:\*\s*){3}\]")
+_RE_TITLE_LEAD_NUM = re.compile(r"^\s*(\d{1,4})\s*[\[*]")
+_RE_TITLE_MID_NUM = re.compile(r"\d{1,4}\s*\[(?!\s*(?:\*\s*){3}\])")
+
+
+def _clean_title(raw: str) -> str:
+    """Strip footnote digits and every stray bracket from an act title.
+
+    @param raw  Text of the title h3.
+    @return     Title without footnote markers or brackets.
+    """
+    raw = _RE_HEADING_FOOTNOTE.sub(r"\2", raw)
+    raw = _RE_TITLE_OMITTED.sub("", raw)
+    raw = _RE_TITLE_LEAD_NUM.sub("", raw)
+    raw = _RE_TITLE_MID_NUM.sub("", raw)
+    raw = re.sub(r"^(\d+)([A-Z])", r"\2", raw.strip())
+    return re.sub(r"\s{2,}", " ", re.sub(r"[\[\]]", "", raw)).strip()
+
+
 def parse_act_title(soup: BeautifulSoup) -> str:
     """Extract the act title from the section.bg-act-section h3 element.
 
@@ -1048,10 +1114,7 @@ def parse_act_title(soup: BeautifulSoup) -> str:
         h3 = section.find("h3")
         if h3:
             raw = _normalise(" ".join(h3.get_text().split()))
-            raw = _RE_HEADING_FOOTNOTE.sub(r"\2", raw)
-            raw = raw.strip("[]").strip()
-            raw = re.sub(r"^(\d+)([A-Z])", r"\2", raw)
-            return raw
+            return _clean_title(raw)
     return ""
 
 
@@ -1076,6 +1139,9 @@ def _extract_title_footnote_num(soup: BeautifulSoup) -> Optional[int]:
             m2 = re.match(r"^(\d+)[A-Z]", raw.strip())
             if m2:
                 return int(m2.group(1))
+            m3 = _RE_TITLE_LEAD_NUM.match(raw) or _RE_TITLE_MID_NUM.search(raw) or _RE_TITLE_OMITTED.search(raw)
+            if m3:
+                return int(re.search(r"\d+", m3.group(0)).group(0))
     return None
 
 
@@ -1212,11 +1278,11 @@ def parse_detail(soup: BeautifulSoup, base: str) -> Generator[DocNode, None, Non
             no_p = part_group.find("p", class_="act-part-no")
             link = no_p.find("a") if no_p else part_group.find("a")
             if link and link.get("href"):
-                part_num = _normalise(link.get_text(strip=True))
+                part_num, part_ref = _unglue_footnote(_normalise(link.get_text(strip=True)))
                 part_url = urljoin(base, link["href"])
                 name_p = part_group.find("p", class_="act-part-name")
                 subtitle = _normalise(name_p.get_text(strip=True)) if name_p else ""
-                full_name = f"{part_num}: {subtitle}" if subtitle else part_num
+                full_name = (f"{part_num}: {subtitle}" if subtitle else part_num) + part_ref
                 yield PartItem(name=full_name, url=part_url)
 
         chapter_group = row.find("div", class_="act-chapter-group")
@@ -1224,14 +1290,14 @@ def parse_detail(soup: BeautifulSoup, base: str) -> Generator[DocNode, None, Non
             chap_no_p = row.find("p", class_="act-chapter-no")
             chap_name_p = row.find("p", class_="act-chapter-name")
             if chap_no_p:
-                chap_no = _normalise(chap_no_p.get_text(strip=True))
+                chap_no, chap_ref = _unglue_footnote(_normalise(chap_no_p.get_text(strip=True)))
                 chap_name = (
                     _normalise(chap_name_p.get_text(strip=True)) if chap_name_p else ""
                 )
                 glued = re.match(r"^(\d{1,3})(?=[ঀ-৿])", chap_name)
                 if glued:
                     chap_name = chap_name[glued.end():] + f"[^{glued.group(1)}]"
-                full_chap = f"{chap_no}: {chap_name}" if chap_name else chap_no
+                full_chap = (f"{chap_no}: {chap_name}" if chap_name else chap_no) + chap_ref
                 yield ChapterItem(name=full_chap)
 
         for sec_head in row.find_all("p", class_="act-section-head"):
@@ -1262,6 +1328,9 @@ def parse_detail(soup: BeautifulSoup, base: str) -> Generator[DocNode, None, Non
                 heading = ""
             raw_text = _get_text(details_div)
             number = extract_section_number(raw_text)
+            rng = re.fullmatch(r"\d+[A-Za-z]{0,2}-(\d+[A-Za-z]{0,2})", number or "")
+            if rng:
+                heading = re.sub(rf"^[-–]\s*{rng.group(1)}\.\s*", "", heading)
             if number:
                 last_section_num = number
             if not _is_boilerplate(raw_text):
@@ -1447,6 +1516,9 @@ def _strip_leading_section_num(text: str) -> str:
     stripped = re.sub(r"^[.\s]+", "", stripped)
 
     def _try_strip(s: str) -> Optional[str]:
+        rng = RE_SECTION_NUM_RANGE.match(s)
+        if rng:
+            return s[rng.end() :]
         for pat in (RE_BN_SECTION_NUM_BRACKET, RE_BN_SECTION_NUM_PLAIN):
             m = pat.match(s)
             if m:
@@ -1758,6 +1830,37 @@ def _extract_item_content(line: str) -> str:
 _RE_INLINE_ITEM_SEP = re.compile(
     r"\s*[;,]\s+(?:(?:and|or)\s+)?\(([a-zA-Z]|\d+)\)(?=\s)",
 )
+# An amended sub-clause glued to the sentence before it: "...Republic. [18](3)The State shall ...". The footnote
+# mark (if any) and "(3)" start a new line; the capital letter right after the bracket marks it as a clause.
+# "(3)The State ..." at the start of a line: the marker has no space after it, so give it one and it reads as a list item.
+_RE_MARKER_NO_SPACE = re.compile(r"(?m)^((?:\[\^?\d+\][ \t]*)?\((?:\d+[A-Za-z]{0,2}|[a-z])\))(?=[A-Z“\"])")
+_RE_GLUED_SUBCLAUSE = re.compile(r"(?<=[.;:])[ \t]+((?:\[\^?\d+\][ \t]*)?\((?:[a-z]|\d+)\))(?=[A-Z])")
+
+
+# A quoted new section runs its title and first sub-clause together: "77A. Title.-(1) text".
+# "(2)" on the next line is already a list item, so "(1)" has to be one too.
+_RE_HEADING_THEN_ONE = re.compile(
+    r"^([“\"]?\d+[A-Za-z]{0,2}\.\s[^()|\n]{3,150}?\.)\s*-?\s*\((1|১)\)\s+(\S.*)$"
+)
+_RE_NEXT_IS_TWO = re.compile(r"^\s*(?:\d+\.\s*<!--n:)?\((?:2|২)\)")
+
+
+def _split_heading_before_first_subclause(text: str) -> str:
+    """Move '(1) text' onto its own line when it follows a section title on the same line.
+
+    Only when the next non-blank line starts with '(2)', so ordinary sentences stay as they are.
+    """
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        m = _RE_HEADING_THEN_ONE.match(line)
+        if not m:
+            continue
+        j = i + 1
+        while j < len(lines) and not lines[j].strip():
+            j += 1
+        if j < len(lines) and _RE_NEXT_IS_TWO.match(lines[j]):
+            lines[i] = f"{m.group(1)}\n\n({m.group(2)}) {m.group(3)}"
+    return "\n".join(lines)
 
 
 def _split_inline_list_items(text: str) -> str:
@@ -1767,12 +1870,13 @@ def _split_inline_list_items(text: str) -> str:
     or commas, e.g. '...unsound mind ; (d) is or is deemed... ; and (e) has not...'
     """
     # Table rows must stay on one line: a newline inside a cell would break the row.
-    return "\n".join(
+    split = "\n".join(
         line
         if line.lstrip().startswith("|")
-        else _RE_INLINE_ITEM_SEP.sub(lambda m: f"\n({m.group(1)})", line)
+        else _RE_GLUED_SUBCLAUSE.sub(lambda m: "\n" + m.group(1), _RE_INLINE_ITEM_SEP.sub(lambda m: f"\n({m.group(1)})", line))
         for line in text.split("\n")
     )
+    return _RE_MARKER_NO_SPACE.sub(r"\1 ", split)
 
 
 def _join_sentence_continuations(text: str) -> str:
@@ -2718,6 +2822,7 @@ def html_to_markdown(
     raw = _strip_unmatched_open_brackets(raw)
     raw = re.sub(r"^\.\s+(?=\()", "", raw.lstrip())
     raw = _join_isolated_labels(raw)
+    raw = _split_heading_before_first_subclause(raw)
     raw = _split_inline_list_items(raw)
     raw = _join_fragment_lines(raw)
     raw = _join_sentence_continuations(raw)
@@ -2889,6 +2994,63 @@ def _clean_field(text: str) -> str:
     return _fix_omission_marks(" ".join(text.split()))
 
 
+# The number the act is cited by: "Act No. VIII of 1851", "Ordinance No. VI of 1943", "২০১২ সনের ২৭ নং আইন". Lawyers refer to
+# an act by number and year far more often than by its bdlaws id, so it is kept as metadata.
+_RE_REF_EN = re.compile(
+    r"^\(?\s*((?:EAST\s+BENGAL|EAST\s+PAKISTAN|BENGAL|ACTING\s+PRESIDENT'?S|PRESIDENT'?S)\s+)?(ACT|ORDINANCE|REGULATION|ORDER)\s*(?:NO\.?)?\s*"
+    r"([IVXLCDM]+|[0-9]+|[০-৯]+)\s+OF\s+([0-9০-৯]{4})\s*\)?$",
+    re.IGNORECASE,
+)
+_RE_REF_BN = re.compile(r"^\(?\s*([০-৯]{4})\s*সনের\s*([০-৯]+)\s*নং\s*(\S+?)\s*\)?$")
+_ROMAN = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
+
+
+def _roman_to_int(s: str) -> Optional[int]:
+    s = s.upper()
+    if not s or any(ch not in _ROMAN for ch in s):
+        return None
+    total = 0
+    for i, ch in enumerate(s):
+        v = _ROMAN[ch]
+        total += -v if i + 1 < len(s) and _ROMAN[s[i + 1]] > v else v
+    return total
+
+
+def parse_act_ref(soup: BeautifulSoup) -> Optional[dict]:
+    """The "Act No. X of Y" line under the title, as kind, printed number, numeric value, year and citation."""
+    section = soup.find("section", class_="bg-act-section")
+    h4 = section.find("h4") if section else None
+    if not h4:
+        return None
+    raw = _normalise(" ".join(h4.get_text().split()))
+    m = _RE_REF_EN.match(raw)
+    if m:
+        prefix, kind, no, year = m.groups()
+        no = no.translate(BENGALI_DIGIT_MAP).upper()
+        value = int(no) if no.isdigit() else _roman_to_int(no)
+        label = " ".join(w.capitalize() for w in ((prefix or "") + kind).replace("'S", "'s").split())
+        label = label.replace("President'S", "President's")
+        year = year.translate(BENGALI_DIGIT_MAP)
+        return {"kind": label, "no": no, "value": value, "year": int(year), "citation": f"{label} No. {no} of {year}"}
+    m = _RE_REF_BN.match(raw)
+    if m:
+        year, no, kind = m.groups()
+        label = {"আইন": "Act", "অধ্যাদেশ": "Ordinance"}.get(kind, kind)
+        ay, an = year.translate(BENGALI_DIGIT_MAP), no.translate(BENGALI_DIGIT_MAP)
+        return {"kind": label, "no": an, "value": int(an), "year": int(ay), "citation": f"{label} No. {an} of {ay}"}
+    return None
+
+
+def _ref_aliases(ref: dict) -> list[str]:
+    """The ways a lawyer writes it: "Act No. VIII of 1851", "Act VIII of 1851", "VIII of 1851", and the same with 8."""
+    nos = [ref["no"]] + ([str(ref["value"])] if ref["value"] and str(ref["value"]) != ref["no"] else [])
+    out = []
+    for n in nos:
+        out += [f"{ref['kind']} No. {n} of {ref['year']}", f"{ref['kind']} {n} of {ref['year']}", f"{n} of {ref['year']}"]
+    return list(dict.fromkeys(out))
+
+
+
 def _build_yaml_frontmatter(
     act_title: str,
     act_url: str,
@@ -2898,6 +3060,7 @@ def _build_yaml_frontmatter(
     section_entries: Optional[list] = None,
     enacted_at: Optional[str] = None,
     description: str = "",
+    act_ref: Optional[dict] = None,
 ) -> str:
     """Build the YAML frontmatter block for an Obsidian Markdown file.
 
@@ -2928,6 +3091,16 @@ def _build_yaml_frontmatter(
     act_id_line = f"act_id: {act_number}\n" if act_number else ""
     enacted_line = f"enacted_at: {enacted_at}\n" if enacted_at else ""
     desc_line = f"description: {safe_desc}\n"
+    ref_block = ""
+    if act_ref:
+        ref_block = (
+            f"act_kind: {json.dumps(act_ref['kind'], ensure_ascii=False)}\n"
+            f"act_no: {json.dumps(act_ref['no'], ensure_ascii=False)}\n"
+            + (f"act_no_value: {act_ref['value']}\n" if act_ref["value"] else "")
+            + f"act_year: {act_ref['year']}\n"
+            f"act_citation: {json.dumps(act_ref['citation'], ensure_ascii=False)}\n"
+            "aliases:\n" + "".join(f"  - {json.dumps(a, ensure_ascii=False)}\n" for a in _ref_aliases(act_ref))
+        )
     if section_entries:
         sec_block = "sections:\n" + "".join(
             f"  - id: {e['id']}\n    slug: {e['slug']}\n    url: {e['url']}\n"
@@ -2944,6 +3117,7 @@ def _build_yaml_frontmatter(
         f"{act_id_line}"
         f"{year_line}"
         f"{enacted_line}"
+        f"{ref_block}"
         f"scraped_at: {scraped_at}\n"
         f"language: {language}\n"
         f"{sec_block}"
@@ -2976,6 +3150,7 @@ def build_markdown(
     title_footnote_num: Optional[int] = None,
     enacted_at: Optional[str] = None,
     description: str = "",
+    act_ref: Optional[dict] = None,
 ) -> str:
     """Assemble the complete Markdown document from a list of DocNodes.
 
@@ -3046,6 +3221,7 @@ def build_markdown(
             language=language,
             section_entries=section_entries,
             enacted_at=enacted_at,
+            act_ref=act_ref,
             description=description,
         )
     )
@@ -3086,8 +3262,11 @@ def build_markdown(
         elif isinstance(node, PartItem):
             lines.append("")
             name = _fix_omission_marks(node.name)
+            ref = re.search(r"\[\^\d+\]$", name)
             if node.url in ("", "#") and "[" in name:
                 lines.append(f"## {name}")  # a footnote reference inside a link label does not parse
+            elif ref:
+                lines.append(f"## [{name[: ref.start()]}]({node.url}){ref.group(0)}")
             else:
                 lines.append(f"## [{name}]({node.url})")
             lines.append("")
@@ -3124,6 +3303,8 @@ def build_markdown(
                         if language == "bn"
                         else ("Article" if "/Article-" in node.url else "Section")
                     )
+                    if language != "bn" and re.fullmatch(r"\d+[A-Za-z]{0,2}-\d+[A-Za-z]{0,2}", node.number):
+                        term += "s"
                     heading_text = (
                         f"{term} {node.number}: {node.heading}"
                         if node.heading
@@ -3172,7 +3353,9 @@ def build_markdown(
             lines.append("")
 
     text = _fix_bengali_ocr(_restart_callout_lists(_plain_undefined_refs("\n".join(lines))))
-    return _final_cleanup(text)
+    from bdlaw_scraper.clauses import anchor_and_link
+
+    return _final_cleanup(anchor_and_link(text, act_number))
 
 
 def _final_cleanup(md: str) -> str:
@@ -3278,6 +3461,7 @@ def scrape_act(
     act_url_str = f"{BASE_URL}/act-{act_number}.html"
     enacted_at = parse_act_date(toc_soup) or parse_act_date(detail_soup)
     description = parse_act_description(toc_soup) or parse_act_description(detail_soup)
+    act_ref = parse_act_ref(toc_soup) or parse_act_ref(detail_soup)
     if act_title:
         log.info("Act title: %s", act_title)
     if title_fn_num:
@@ -3326,6 +3510,7 @@ def scrape_act(
         title_footnote_num=title_fn_num,
         enacted_at=enacted_at,
         description=description,
+        act_ref=act_ref,
     )
     tmp = output.with_suffix(".md.tmp")
     tmp.write_text(md, encoding="utf-8")
@@ -3545,7 +3730,7 @@ def generate_index(output_dir: Path, index_file: Path, log: logging.Logger) -> N
         m = re.search(r"\d+", p.stem)
         return int(m.group()) if m else 0
 
-    rows: list[tuple[str, str, str, str]] = []
+    rows: list[tuple[str, str, str, str, str]] = []
     for md_file in sorted(output_dir.glob("act-*.md"), key=_sort_key):
         try:
             fm = _read_fm(md_file.read_text(encoding="utf-8"))
@@ -3555,19 +3740,20 @@ def generate_index(output_dir: Path, index_file: Path, log: logging.Logger) -> N
         title = fm.get("title", "").strip()
         year = fm.get("year", "").strip()
         desc = fm.get("description", "").strip().replace("|", "\\|")
+        cite = fm.get("act_citation", "").strip()
         if act_id and title:
-            rows.append((act_id, title, year, desc))
+            rows.append((act_id, title, year, desc, cite))
 
     lines = [
         "# Act Index",
         "",
         f"*{len(rows)} acts*",
         "",
-        "| Act Number | Year | Act Name | Description |",
-        "| --- | --- | --- | --- |",
+        "| Act Number | Year | Act Name | No. of Year | Description |",
+        "| --- | --- | --- | --- | --- |",
     ]
-    for act_id, title, year, desc in rows:
-        lines.append(f"| {act_id} | {year} | [[act-{act_id}\\|{title}]] | {desc} |")
+    for act_id, title, year, desc, cite in rows:
+        lines.append(f"| {act_id} | {year} | [[act-{act_id}\\|{title}]] | {cite} | {desc} |")
     lines.append("")
 
     index_file.write_text("\n".join(lines), encoding="utf-8")
