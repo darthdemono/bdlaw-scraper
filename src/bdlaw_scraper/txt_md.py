@@ -149,7 +149,23 @@ def blocks_from(lines: list[str]) -> list[str]:
         para.append(l.strip())
     flush_rows()
     flush_para()
-    return [b for b in blocks if b]
+    return _join_broken([b for b in blocks if b])
+
+
+TERMINAL = re.compile(r"[.:;?!\u2014\u2013)\]\"\u201d\u2019]\s*$")
+
+
+def _join_broken(blocks: list[str]) -> list[str]:
+    """A PDF line wraps in the middle of a sentence and the blank line after it splits the paragraph: join when the first part has no sentence end."""
+    out: list[str] = []
+    for b in blocks:
+        prev = out[-1] if out else ""
+        plain = lambda x: not x.startswith(("#", ">", "|", "<")) and not re.match(r"^\s*(\(\w{1,4}\)|\d+[A-Z]{0,2}\.\s)", x)
+        if prev and plain(prev) and plain(b) and not TERMINAL.search(prev) and len(prev) > 25 and not (prev.isupper() or b.isupper()):
+            out[-1] = prev + " " + b
+        else:
+            out.append(b)
+    return out
 
 
 def convert_text(txt: str, source: str, scraped: str, cidx=None, stems=None, tidx=None) -> tuple[str, str]:
@@ -157,6 +173,9 @@ def convert_text(txt: str, source: str, scraped: str, cidx=None, stems=None, tid
     blocks = blocks_from(lines)
     blocks, defs = nm.resolve_footnotes(blocks, {}, seed)
     first = next((b for b in blocks if not b.startswith(("|", "<"))), "")
+    case = re.search(r"\b((?:Civil|Criminal|Writ|Company|Admiralty|Tax|Income Tax)[\w .,&/()-]{0,50}?\bNo\.?\s*\d+[\w ,&/()-]{0,20}?\bof\s+\d{4})", "\n".join(blocks[:12]))
+    if case and not re.search(r"\b(Act|Ordinance|Order|Regulation|Code)\b", first) and len(first) < 90:
+        first = case.group(1).strip(" .,")  # a judgment is named by its case number
     title = nm.clean_title(re.sub(r"\b([A-Z][A-Z'’]+)\b", lambda m: m.group(1).capitalize() if len(blocks) and first.isupper() else m.group(1), first)) if first and len(first) < 160 else Path(source).stem
     blocks, meta = nm.structure(blocks)
     blocks = nm._title_block(blocks, title)
