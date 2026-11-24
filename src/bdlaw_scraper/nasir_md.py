@@ -64,7 +64,7 @@ def _decode(raw: bytes) -> str:
 
 def decode(raw: bytes) -> str:
     """Some pages are UTF-8 under a windows-1252 label: repair the runs that read as UTF-8 seen through cp1252."""
-    text = MOJIBAKE.sub(_unmojibake, _decode(raw).replace("­", "").replace("&shy;", ""))
+    text = MOJIBAKE.sub(_unmojibake, _decode(raw).replace("­", "").replace("&shy;", "").replace("\u2011", "-").replace("\u2010", "-"))
     text = re.sub(r"<!\[if [^\]]*\]>.*?<!\[endif\]>", "", text, flags=re.S)  # Word's downlevel-revealed duplicates of footnote marks
     return re.sub(r"<!--.*?-->", "", text, flags=re.S)
 
@@ -75,7 +75,7 @@ LEGACY_FONT = re.compile(r"jameel|nastaleeq|noori|nafees|urdu|alvi|lateef|mehr",
 
 
 def _ws(text: str) -> str:
-    return re.sub(r"[ \t\r\n ]+", " ", text)
+    return re.sub(r"[ \t\r\n\u00a0]+", " ", text.replace("\u2011", "-").replace("\u2010", "-"))
 
 
 def _esc(text: str) -> str:
@@ -108,8 +108,7 @@ def _inline(node, base: str) -> str:
         if name == "br":
             out.append("\n")
         elif LEGACY_FONT.search(_style(ch)):
-            raw = _ws(ch.get_text()).strip()
-            out.append(f"[Urdu script omitted]<!-- legacy-font text: {raw.replace('--', '- -')} -->" if raw else "")
+            continue  # Urdu typed in a legacy font is mojibake without the font: nothing readable to keep
         elif name in ("b", "strong"):
             out.append(_wrap("**", _inline(ch, base)))
         elif name in ("i", "em"):
@@ -140,6 +139,10 @@ def _merge_emphasis(text: str) -> str:
 
 
 def _clean(text: str) -> str:
+    text = re.sub(r"\*{4,}", "", text)
+    text = text.replace("**(**", "(").replace("**)**", ")")
+    text = re.sub(r"_{3,}", "\u2014", text)  # a dash typed as a row of underscores  # a bracket on its own in bold is a typing accident
+    text = re.sub(r"\(\s*\)", "", text)  # the brackets left round an Urdu name that was dropped
     text = _merge_emphasis(text)
     text = re.sub(r"[ ]*\n[ ]*", "\n", text)
     text = re.sub(r" {2,}", " ", text)
@@ -160,6 +163,12 @@ def _is_bold_all(tag: Tag) -> bool:
 
 
 def _table(tag: Tag, base: str) -> str:
+    from bdlaw_scraper.scraper import _table_grid_ragged, _table_to_html
+    if _table_grid_ragged(tag):  # merged cells or rows of different widths: a Markdown grid would misplace them
+        for a in tag.find_all("a"):
+            if a.get("href"):
+                a["href"] = urljoin(base, a["href"])
+        return _table_to_html(tag)
     rows = []
     for tr in tag.find_all("tr"):
         cells = [_clean(_inline(td, base)).replace("\n", " ").replace("|", "\\|") for td in tr.find_all(["td", "th"], recursive=False)]
@@ -224,7 +233,62 @@ def _balance(text: str) -> str:
     return text
 
 
-def resolve_footnotes(blocks: list[str], wnotes: dict[str, str]) -> tuple[list[str], list[str]]:
+_NOTE_OPEN = re.compile(r"\(\**\s*(?:S\.|Ss\.|Sec\.|Subs\.|Ins\.|Ibid|Added|Omitted|Rep\.|Clause|Sub-?sec|Proviso|Paras?\b|Entry|Item|Word|Brackets?|"
+                        r"The\s+(?:original|words?|figures?|brackets?|section|sub-?section|clause|proviso|marginal|heading|expression|definition|full|colon|comma|semi)|"
+                        r"See\s+page|This\s+(?:section|sub-?section|Act\s+has)|The\s+Act\s+has|Sections?\s+\d+[A-Z]?(?:\s+and\s+\d+[A-Z]?)?\s+(?:have|has)\b|For\s+notifications?|See\s+(?:G\.|Gazette|Ordinance|Act)|Sections?\s+\d+[A-Z]?\s+(?:ins|subs|add|om|rep)|Expl|Explanation\s+(?:ins|subs|add|re-?num))")
+_NOTE_BODY = re.compile(r"\b(?:ins\.|inserted|subs\.|substituted|added|omitted|rep\.|repealed|amdt|amended|ibid|w\.e\.f|with effect|Ordinance|Act,? \d{4}|Gazette|P\.?O\.?\s*\d|Sch\.|\bs\.\s*\d|\bss\.\s*\d)", re.I)
+
+
+def _match(text: str, i: int, open_: str = "(", close: str = ")") -> int:
+    """Index just after the bracket that closes the one opened at text[i], or -1. Emphasis marks do not count."""
+    depth = 0
+    for k in range(i, len(text)):
+        if text[k] == open_:
+            depth += 1
+        elif text[k] == close:
+            depth -= 1
+            if depth == 0:
+                return k + 1
+    return -1
+
+
+def inline_notes(block: str, notes: list[str]) -> str:
+    """Notes typed inline in the pakistancode text: "[new words]( The original ... was subs. by ...)" and "(S. 2A ins. by ..., s. 2.)" in the
+    middle of a sentence. The note becomes a footnote marker in front of the changed words, as in the notes at the foot of a page."""
+    if block.startswith(("#", ">", "|")):
+        return block
+    for _ in range(40):  # "[words]( note)": a ( straight after the ] and a space
+        m = re.search(r"\]\(\s+", block)
+        end = _match(block, m.start() + 1) if m else -1
+        if m and end < 0 and re.search(r"\)[\s;.,]*$", block):  # the note's own brackets do not pair up: it runs to the last ")"
+            end = block.rstrip(" ;.,").__len__()
+        if end < 0:
+            break
+        depth, st = 0, 0
+        for k in range(m.start(), -1, -1):  # the "[" that belongs to this "]"
+            depth += {"]": 1, "[": -1}.get(block[k], 0)
+            if depth == 0:
+                st = k
+                break
+        notes.append(re.sub(r"\s+", " ", block[m.start() + 2:end - 1].replace("**", "")).strip())
+        block = block[:st] + f"\u27e6I:{len(notes) - 1}\u27e7" + block[st:m.start() + 1] + block[end:]
+    pos = 0
+    for _ in range(40):  # "(S. 2A ins. by ... , s. 2.)" inside a sentence
+        m = _NOTE_OPEN.search(block, pos)
+        if not m:
+            break
+        end = _match(block.replace("**", "\x01\x01"), m.start())
+        inner = block[m.start() + 1:end - 1].replace("**", "") if end > 0 else ""
+        if end > 0 and len(inner) < 900 and _NOTE_BODY.search(inner):
+            notes.append(re.sub(r"\s+", " ", inner).strip())
+            block = block[:m.start()] + f"\u27e6I:{len(notes) - 1}\u27e7" + block[end:]
+            pos = m.start()
+        else:
+            pos = m.end()
+    return block
+
+
+def resolve_footnotes(blocks: list[str], wnotes: dict[str, str], seed: list[str] | None = None) -> tuple[list[str], list[str]]:
     """Marker pass: turn markers into [^n] in order of first reference and return the footnote definitions."""
     refs: list[tuple[str, str]] = []
     pending: dict[str, list[int]] = {}
@@ -238,6 +302,8 @@ def resolve_footnotes(blocks: list[str], wnotes: dict[str, str]) -> tuple[list[s
         k = len(refs) - 1
         if kind == "W":
             target[k] = f"W{n}"
+        elif kind == "I":
+            target[k] = f"I{n}"
         else:
             pending.setdefault(n, []).append(k)
         return f"⟦R{k}⟧"
@@ -248,7 +314,10 @@ def resolve_footnotes(blocks: list[str], wnotes: dict[str, str]) -> tuple[list[s
             return f"⟦NP:{n0.group(1)}⟧ " + b[n0.end() - 1:]
         return re.sub(r"<sup>(\d{1,3})</sup>", r"⟦P:\1⟧", b)
 
-    blocks = [plain_sups(b) for b in blocks]
+    inl: list[str] = list(seed or [])  # notes the caller already numbered as markers ⟦I:k⟧
+    blocks = [plain_sups(inline_notes(b, inl)) for b in blocks]
+    for k, t in enumerate(inl):
+        defs[f"I{k}"] = _note_text(t)
     for b in blocks:
         m = re.match(r"^⟦NP:(\d+)⟧\s*(.*)$", b, re.S)
         if m:
@@ -258,7 +327,7 @@ def resolve_footnotes(blocks: list[str], wnotes: dict[str, str]) -> tuple[list[s
             for k in pending.pop(n, []):
                 target[k] = key
             continue
-        out.append(re.sub(r"⟦([WP]):(\d+)⟧", mark, b))
+        out.append(re.sub(r"⟦([WPI]):(\d+)⟧", mark, b))
     for k, (kind, n) in enumerate(refs):
         if k not in target:
             target[k] = ""
@@ -346,7 +415,7 @@ def body_to_blocks(soup: BeautifulSoup, base: str) -> tuple[list[str], str, dict
         m = re.match(r"h([1-6])$", name)
         if m:
             level = int(m.group(1))
-        elif center and _is_bold_all(blk) and len(txt) < 130 and not re.match(r"^\W*(An?|To|The)\s+(Act|Ordinance|Order|Bill|Regulation|make|provide|consolidate|amend)", txt):
+        elif center and _is_bold_all(blk) and len(txt) < 130 and not re.match(r"^\W*\(\w{1,4}\)\s", txt) and not re.match(r"^\W*(An?|To|The)\s+(Act|Ordinance|Order|Bill|Regulation|make|provide|consolidate|amend)", txt):
             level = 1 if not title else (2 if _font_pt(blk) >= 14 else 3)
         elif _is_bold_all(blk) and len(txt) < 120 and re.match(r"^\W*(CHAPTER|PART|SCHEDULE|SECTION|ARTICLE)\b", txt, re.I):
             level = 2
@@ -367,11 +436,11 @@ def body_to_blocks(soup: BeautifulSoup, base: str) -> tuple[list[str], str, dict
 LEAD = r"^((?:\[\^\d+\]\s*)*)[.;:\s]*"
 SEC_BOLD = re.compile(LEAD + r"\*\*(\d+[A-Z]{0,2})\.\s+(.{2,160}?)\*\*\s*(?:—|–|-)*\s*(.*)$", re.S)
 SEC_DASH = re.compile(LEAD + r"(\d+[A-Z]{0,2})\.\s+(.{2,110}?)\s*(?:—|–|-)+\s*(.*)$", re.S)
-CLAUSE = re.compile(LEAD + r"\*{0,2}(?:\(([a-z]{1,4}|\d{1,3}[a-z]?|[A-Z]{1,3})\)|([a-z])\))\*{0,2}\s*(.*)$", re.S)
+CLAUSE = re.compile(LEAD + r"\*{0,2}(?:\(([a-z]{1,4}|\d{1,3}[A-Za-z]{0,2}|[A-Z]{1,3})\)|([a-z])\))\*{0,2}\s*(.*)$", re.S)
 LABEL_ONLY = re.compile(r"^\*{0,2}\(([a-zA-Z0-9]{1,4})\)\*{0,2}$")
 ARTICLE = re.compile(r"^#{1,3}\s+Article\s+(\S+)", re.I)
 ROMANS = {"i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii", "xiii", "xiv", "xv"}
-LINE_SPLIT = re.compile(r"  \n(?=\*{0,2}(?:\([a-zA-Z0-9]{1,4}\)|[a-z]\)))")
+LINE_SPLIT = re.compile(r"  \n(?=\*{0,2}(?:\([a-zA-Z0-9]{1,4}\)|[a-z]\)|\d{1,3}\.\s+[A-Z]))")
 PREAMBLE = re.compile(r"^\W*(?:\*\*)?(?:Preamble\W*|An\s+(?:Act|Ordinance|Order|Regulation)\s+to\b|A\s+Bill\b|WHEREAS\b|AND\s+WHEREAS\b|Whereas\b|NOW,?\s+THEREFORE\b|Now,?\s+therefore\b|It\s+is\s+hereby\s+enacted\b|Be\s+it\s+enacted\b)", re.I)
 DATE = re.compile(r"^\W*\[?\s*(\d{1,2})\s*(?:st|nd|rd|th)?\s+([A-Za-z]+),?\s+(\d{4})\s*\]?\W*$")
 CALLOUT = re.compile(r"^\*{0,2}(Explanation|Exception|Illustrations?)\*{0,2}\s*(\d*)\s*[.\u2013\u2014:-]*\*{0,2}\s*(.*)$", re.S | re.I)
@@ -380,7 +449,7 @@ ACTNO = re.compile(r"^\W*\(?(?:ACT|ORDINANCE|ORDER|REGULATION|PRESIDENT.S ORDER)
 
 def _kind(label: str, prev: str | None, nxt: str | None) -> str:
     """digit, letter, roman or upper. i, v and x are roman when the roman successor follows, letters when the alphabet runs through them."""
-    if label.isdigit() or re.fullmatch(r"\d+[a-z]", label):
+    if label.isdigit() or re.fullmatch(r"\d+[A-Za-z]{1,2}", label):
         return "digit"
     if label in ("i", "v", "x"):
         roman_next = {"i": "ii", "v": "vi", "x": "xi"}[label]
@@ -412,22 +481,41 @@ def _plain(block: str) -> tuple[str, list[int], str]:
     return "".join(out), idx, marks
 
 
-DASHED = re.compile(r"^[\s.;:]*(\d+[A-Z]{0,2})\.\s+([^.\u2014\u2013]{2,110}?)\s*\.?\s*(?:[\u2014\u2013]|-{1,2})\s*")
+NUMCLAUSE = re.compile(r"^((?:\[\^\d+\]\s*)*)[\s.;:\[]*\**(\d+[A-Z]{0,2})\.\s*[-\u2014\u2013]+\s*\**\s*(?=\()(.*)$", re.S)
+SCHED = re.compile(r"^\W*(?:THE\s+)?(?:(?:FIRST|SECOND|THIRD|FOURTH|FIFTH|SIXTH|SEVENTH|EIGHTH|NINTH|TENTH|ELEVENTH|TWELFTH|[IVX]{1,5}|\d{1,2})(?:ST|ND|RD|TH)?\s+)?SCHEDULES?\b[A-Z\s.,()-]{0,30}\W*$")
+CHAPTER_CAPS = re.compile(r"^\W*(CHAPTER|PART)\s+([IVXLCDM]+|\d+)[A-Z]?\W*$")
+HIST = re.compile(r"^\W{0,6}For\s+Statement\s+of\s+Objects", re.I)
+CONN = r"(?:of|and|or|to|in|under|by|the|with|than|for|from|on|at|as|that|which|such|any|an?|sub-?sections?|sub-?sec\.?|clauses?|sections?|sec\.?|articles?|paragraphs?|para\.?|rules?|proviso|schedule)"
+LABELLINE = re.compile(r"^[A-Z][^.!?,;\n]{2,70}:[-\u2014\u2013]*$")
+DASHED = re.compile(r"^[\s.;:]*(\d+[A-Z]{0,2})\.\s+([^.\u2014\u2013]{2,110}?)\s*\.?\s*(?:[\u2014\u2013]|(?<=[.\s])-{1,2}|--)\s*")
 PERIOD = re.compile(r"^[\s.;:]*(\d+[A-Z]{0,2})\.\s+([^.:\u2014\u2013]{2,90}?)[.:]\s*(?=\S)")
 NUMONLY = re.compile(r"^((?:\[\^\d+\]\s*)*)[\s.;:]*\*\*(\d+[A-Z]{0,2})\.\s*[\u2014\u2013-]*\s*\*\*\s*[\u2014\u2013-]*\s*(.*)$", re.S)
 BOLDTITLE = re.compile(r"^((?:\[\^\d+\]\s*)*)[\s.;:\[]*\*\*\[?(\d+(?:\.?[A-Z]{1,2})?)\.\s+(.{2,260}?)\*\*(.*)$", re.S)
+BOLDNODOT = re.compile(r"^((?:\[\^\d+\]\s*)*)[\s.;:\[]*\*\*\[?(\d+[A-Z]{0,2})\s+([A-Z][^*\n]{2,150}?)\s*[—–-]+\s*\*\*\s*(.*)$", re.S)  # "**3 Transfer of pending appeals—** (1) ..."
 
 
 def _section(block: str, period_mode: bool = False):
     """(lead marks, number, title, rest) when the block opens a section, else None."""
     if block.startswith("#") or block.startswith(">"):
         return None
+    if re.match(r"^(?:\[\^\d+\]\s*)*\*{3}\s*\d", block):  # "***1. Title.-(1)* text": bold italic over the number is typing noise
+        block = _balance(re.sub(r"^((?:\[\^\d+\]\s*)*)\*{3}", r"\1", block))
+    block = re.sub(r"^((?:\[\^\d+\]\s*)*\**)\s*(?:Section|Sec\.)\s*\n\s*", r"\1", block)  # "**Section" and the number on the next line
     bm = BOLDTITLE.match(block)
     if bm and "\n" not in bm.group(3):
-        return bm.group(1), bm.group(2), re.sub(r"\s+", " ", bm.group(3)).strip(" .*:"), re.sub(r"^[\s:.\u2014\u2013-]+", "", bm.group(4))
+        ttl, rest = bm.group(3), bm.group(4)
+        if re.search(r"\(\s*$", ttl):  # the bold run swallowed the "(" that opens clause (1)
+            ttl, rest = re.sub(r"[\s.\u2014\u2013-]*\(\s*$", "", ttl), "(" + re.sub(r"^[\s:.\u2014\u2013-]+", "", rest)
+        return bm.group(1), bm.group(2), re.sub(r"\s+", " ", ttl).strip(" .*:"), re.sub(r"^[\s:.\u2014\u2013-]+", "", rest)
+    bn = BOLDNODOT.match(block)
+    if bn:
+        return bn.group(1), bn.group(2), re.sub(r"\s+", " ", bn.group(3)).strip(" .*:"), bn.group(4)
     nm = NUMONLY.match(block)
     if nm:  # a bold number with no title: the section has no marginal note
         return nm.group(1), nm.group(2), "", nm.group(3)
+    ncm = NUMCLAUSE.match(block)
+    if ncm:  # "2A.-(1) text": a number and a dash, no marginal note
+        return ncm.group(1), ncm.group(2), "", ncm.group(3)
     plain, idx, allmarks = _plain(block)
     bold = bool(re.match(r"^[^\w]{0,4}\*\*[^\w]{0,3}\d", block))
     for rx, ok in ((DASHED, True), (PERIOD, bold or period_mode)):
@@ -444,6 +532,40 @@ def _clause(block: str):
     return (m.group(1), m.group(2) or m.group(3), m.group(4)) if m else None
 
 
+def _heal(queue: list[str]) -> list[str]:
+    """Word pages break one sentence over several paragraphs, sometimes with a lone "(2)" in the middle: join them again."""
+    def prose(x: str) -> bool:
+        return bool(x) and not x.startswith(("#", ">", "|", "-", "!")) and not re.match(r"^\s*\d+\. <!--n:", x)
+
+    out: list[str] = []
+    i = 0
+    while i < len(queue):
+        a = queue[i]
+        if prose(a) and i + 2 < len(queue) and LABEL_ONLY.match(queue[i + 1]) and queue[i + 2][:1].islower() and re.search(CONN + r"\s*$", a, re.I):
+            queue[i + 2] = f"{a} {queue[i + 1].strip('*')} {queue[i + 2]}"  # "... clause (a) of sub-section" / "(2)" / "of Section 3 ..."
+            i += 2
+            continue
+        if prose(a) and i + 1 < len(queue) and re.search(CONN + r"\s*$", a, re.I) and re.match(r"^\(\w{1,4}\)\s+(?:of|and|or|to|in|under|thereof|read)\b", queue[i + 1]):
+            queue[i + 1] = f"{a} {queue[i + 1]}"  # "... clause (a) of sub-section" / "(2) of Section 3 ...": the bracket is a reference, not a clause
+            i += 1
+            continue
+        if prose(a) and i + 1 < len(queue) and prose(queue[i + 1]) and queue[i + 1][:1].islower() and not re.search(r"[.:;\u2014\u2013)\]\"\u201d\u2019?!]\**$", a) and len(a) > 20:
+            queue[i + 1] = f"{a} {queue[i + 1]}"
+            i += 1
+            continue
+        out.append(a)
+        i += 1
+    return out
+
+
+def _successor(prev: str | None, label: str) -> bool:
+    if not prev:
+        return label in ("1", "a", "i")
+    if prev.isdigit() and label.isdigit():
+        return int(label) == int(prev) + 1
+    return len(prev) == 1 and len(label) == 1 and ord(label) == ord(prev) + 1
+
+
 def structure(blocks: list[str]) -> tuple[list[str], dict]:
     """Section headings (##### Section N: Title ^sec-N), nested clause lists, Preamble callout, enactment date."""
     meta: dict = {}
@@ -451,6 +573,7 @@ def structure(blocks: list[str]) -> tuple[list[str], dict]:
     for blk in blocks:
         parts = LINE_SPLIT.split(blk)
         queue.extend(parts)
+    queue = _heal(queue)
     merged: list[str] = []
     i = 0
     while i < len(queue):  # a label on a line of its own, the text in the next block
@@ -473,13 +596,13 @@ def structure(blocks: list[str]) -> tuple[list[str], dict]:
     period_mode = len(nums) >= 3 and nums == sorted(nums) and nums[0] == 1  # numbered "N. Title. Text" blocks that run 1, 2, 3...
     out: list[str] = []
     sec: str | None = None
-    n = 0
     prev: str | None = None
     order: list[str] = []
     pre: list[str] = []
     pre_at: int | None = None
     started = False
     j = 0
+    is_item = lambda x: bool(re.match(r"^\s*1\. <!--n:", x))
     while j < len(queue):
         block = queue[j]
         j += 1
@@ -502,17 +625,42 @@ def structure(blocks: list[str]) -> tuple[list[str], dict]:
                     continue
         if not started and ACTNO.match(re.sub(r"</?sup>|\u27e6[^\u27e7]*\u27e7|\d{1,2}(?=ACT|ORD)", "", re.sub(r"^#+\s*", "", block))):
             continue
+        if not started and HIST.match(block):  # "(For Statement of Objects and Reasons, see Gazette ...)" and the application notes under it
+            hist = [re.sub(r"^\W{0,6}\*\*\(\*\*|^\W{0,4}\(", "", block).strip()]
+            while j < len(queue) and not queue[j].startswith(("#", ">")) and not PREAMBLE.match(queue[j]) and not _section(queue[j]) and not DATE.match(queue[j]):
+                hist.append(queue[j])
+                j += 1
+            out.append("> [!Note] Legislative history and application\n> " + "\n>\n> ".join(h.replace("\n", "\n> ") for h in hist))
+            continue
+        plain_line = re.sub(r"^#+\s*", "", re.sub(r"[*\\]", "", block).strip())
+        if SCHED.match(plain_line) and len(plain_line) < 60:
+            started, sec, prev, order = True, None, None, []
+            out.append("## " + re.sub(r"[A-Za-z']+", lambda w: w.group() if re.fullmatch(r"[IVXLC]+", w.group()) else w.group().capitalize(), plain_line))
+            while j < len(queue) and queue[j].strip("* ").isupper() and len(queue[j]) < 160 and not queue[j].startswith("#"):
+                out.append("**" + re.sub(r"[*\\]", "", queue[j]).strip().capitalize() + "**")
+                j += 1
+            continue
+        cc = CHAPTER_CAPS.match(plain_line)
+        if cc and len(plain_line) < 40:
+            title = ""
+            if j < len(queue) and re.sub(r"[*\\]", "", queue[j]).strip().isupper() and len(queue[j]) < 120 and not queue[j].startswith("#"):
+                title = ": " + re.sub(r"[*\\]", "", queue[j]).strip().capitalize()
+                j += 1
+            out.append(f"### {cc.group(1).title()} {cc.group(2)}{title}")
+            continue
         a = ARTICLE.match(block)
         if a:
-            sec, n, prev, order, started = f"art-{a.group(1).lower()}", 0, None, [], True
+            sec, prev, order, started = f"art-{a.group(1).lower()}", None, [], True
             out.append(block)
             continue
         m = _section(block, period_mode)
         if m:
             started = True
             lead, sec, ttl, rest = m
-            n, prev, order = 0, None, []
-            out.append(f"##### Section {sec}{': ' + ttl if ttl else ''} ^sec-{sec.lower()}")
+            prev, order = None, []
+            marks = "".join(re.findall(r"\[\^\d+\]", ttl))
+            ttl = re.sub(r"[\s.:\u2014\u2013*-]+$", "", re.sub(r"\[\^\d+\]", "", ttl)).strip()
+            out.append(f"##### Section {sec}{': ' + ttl if ttl else ''}{marks} ^sec-{sec.lower()}")
             rest = (lead + rest).strip()
             if rest:
                 queue[j:j] = LINE_SPLIT.split(rest)
@@ -523,14 +671,19 @@ def structure(blocks: list[str]) -> tuple[list[str], dict]:
                 pre_at = len(out)
                 out.append("\u0000PRE")
             continue
-        c = _clause(block) if sec else None
+        c = _clause(block)
+        if c is None and prev is not None and (mm := re.match(r"^\((\d{1,3}|[a-z]{1,2})\s+(?=\S)(.*)$", block, re.S)) and _successor(prev, mm.group(1)):
+            c = ("", mm.group(1), mm.group(2))  # the typist left out the closing bracket: "(5 debentures ..."
+        if c is None and prev and prev.isdigit() and (mm := re.match(r"^(\d{1,3})\.\s+(\S.*)$", block, re.S)) and int(mm.group(1)) == int(prev) + 1:
+            c = ("", mm.group(1), mm.group(2))  # "2. All references ..." typed without brackets after clause (1)
+        if c is None and (not sec or sec.startswith("art-")) and (mm := re.match(r"^(\d{1,3})\.\s*(\(\w{1,4}\))\s+(.*)$", block, re.S)):
+            c = ("", mm.group(2).strip("()"), f"**{mm.group(1)}.** {mm.group(3)}")  # "2. (1) Subject to ..." outside any section
         if not c and sec and sec.startswith("art-") and (np := re.match(r"^(\d{1,2})\.\s+(\S.*)$", block, re.S)):
             c = ("", np.group(1), np.group(2))  # a numbered paragraph of a treaty article
         if c:
             lead, label, text = c
             kind = _kind(label, prev, next_label(j))
-            prev_is_item = bool(out) and bool(re.search(r" \^[\w-]+-\d+$", out[-1]))
-            if not prev_is_item:
+            if not (out and is_item(out[-1])):
                 order = []
             if kind in order:
                 del order[order.index(kind) + 1:]
@@ -538,8 +691,8 @@ def structure(blocks: list[str]) -> tuple[list[str], dict]:
                 order.append(kind)
             lvl = order.index(kind)
             prev = label
-            n += 1
-            out.append(f"{'    ' * lvl}1. <!--n:({label})--> {(lead + text).strip()} ^sec-{sec.lower().replace('art-', 'art-')}-{n}")
+            text = re.sub(r"^[.:\s]+", "", text)
+            out.append(f"{'   ' * lvl}1. <!--n:({label})--> {(lead + text).strip()}")
             continue
         co = CALLOUT.match(block)
         if co:
@@ -550,18 +703,21 @@ def structure(blocks: list[str]) -> tuple[list[str], dict]:
             out.append("### " + ch.group(1) + ": " + re.sub(r"^#+\s+", "", queue[j]))
             j += 1
             continue
-        if out and block[:1].islower() and re.search(r" \^sec-[\w-]+-\d+$", out[-1]):  # text that resumes after a page break
-            head, _, anchor = out[-1].rpartition(" ^")
-            out[-1] = f"{head} {block} ^{anchor}"
+        if out and block[:1].islower() and is_item(out[-1]):  # text that resumes after a page break
+            out[-1] = f"{out[-1]} {block}"
+            continue
+        if LABELLINE.match(re.sub(r"[*\\]", "", block).strip()) and j < len(queue) and not block.startswith(("#", ">", "|")):
+            out.append("**" + re.sub(r"[*\\]", "", block).strip() + "**")  # "Federal Laws:" style label above its list
             continue
         out.append(block)
     if pre_at is not None:
         pre = [re.sub(r"^#+\s*", "", re.sub(r"^\W*Preamble\W*", "", p.replace("**", "").strip(), flags=re.I)) or p for p in pre]
         out[pre_at] = "> [!Preamble]\n" + "\n>\n".join("> " + p.replace("\n", "\n> ") for p in pre)
         meta["description"] = re.sub(r"\s+", " ", re.sub(r"[*>]", "", pre[0])).strip()[:300]
-    out = [b.replace(" ^", " ^", 1) for b in out]
     text = "\n\n".join(out)
-    text = re.sub(r"(\^[\w-]+-\d+)\n\n(?=\s*1\. <!--n:)", r"\1\n", text)
+    text = re.sub(r"(<!--n:\([^)]*\)-->)[^\S\n]{2,}", r"\1 ", text)
+    for _ in range(3):  # list items of one list are tight
+        text = re.sub(r"(?m)^(\s*1\. <!--n:[^\n]*)\n\n(?=\s*1\. <!--n:)", r"\1\n", text)
     return text.split("\n\n"), meta
 
 
@@ -580,7 +736,7 @@ def norm_title(t: str) -> str:
 def build_title_index(acts: Path) -> dict[tuple[str, int], str]:
     """(normalised title without year, year) -> act stem, for citations that give a year but no number."""
     idx: dict[tuple[str, int], str] = {}
-    for p in acts.rglob("act-[0-9]*.md"):
+    for p in acts.rglob("bdlaws-act-[0-9]*.md"):
         head = p.read_text(encoding="utf-8")[:1500]
         t = re.search(r'^title: "(.*)"', head, re.M)
         y = re.search(r"^act_year: (\d{4})", head, re.M)
@@ -592,7 +748,7 @@ def build_title_index(acts: Path) -> dict[tuple[str, int], str]:
 def build_stem_titles(acts: Path) -> dict[str, str]:
     """act stem -> normalised title without year, to check that a (number, year) hit really is the cited act."""
     out: dict[str, str] = {}
-    for p in acts.rglob("act-[0-9]*.md"):
+    for p in acts.rglob("bdlaws-act-[0-9]*.md"):
         t = re.search(r'^title: "(.*)"', p.read_text(encoding="utf-8")[:800], re.M)
         if t:
             out[p.stem] = norm_title(re.sub(r",?\s*\d{4}\s*$", "", t.group(1)))
@@ -657,8 +813,8 @@ def link_sections(text: str, stem: str) -> str:
             tail = seg[m.end():m.end() + 25]
             if m.group(2).lower() not in secs or re.match(r"\s*(?:\(\w+\)\s*)*(?:of|in)\s+(?:the|this\s+(?!Act|Ordinance))", tail) and not re.match(r"\s*(?:\(\w+\)\s*)*of\s+this", tail):
                 return m.group(0)
-            return f"[[#^sec-{m.group(2).lower()}\\|{m.group(0)}]]"
-        return re.sub(r"\b([Ss]ections?)\s+(\d+[A-Z]{0,2})\b", sub, seg)
+            return f"[[bdlaws-act-0#^sec-{m.group(2).lower()}\\|{m.group(0)}]]"
+        return re.sub(r"\b([Ss]ections?|Sec\.)\s*(\d+[A-Z]{0,2})\b", sub, seg)
 
     out, pos = [], 0
     for m in re.finditer(_SKIP.pattern + r"|^#+ .*$", text, re.S | re.M):
@@ -682,6 +838,35 @@ def slug(url: str) -> str:
     return re.sub(r"[^\w/\-]+", "-", p)
 
 
+def _unbracket(b: str) -> str:
+    """Square brackets round amended words were dropped with their notes; a "[" or "]" left without its partner goes too."""
+    keep = list(re.finditer(r"\[\[.*?\]\]|\[[^\]\n]*\]\([^)\n]*\)|\[\^\d+\]", b))
+    mask = list(b)
+    for m in keep:
+        for k in range(m.start(), m.end()):
+            mask[k] = "\x00"
+    stack, drop = [], set()
+    for k, ch in enumerate(mask):
+        if ch == "[":
+            stack.append(k)
+        elif ch == "]":
+            if stack:
+                stack.pop()
+            else:
+                drop.add(k)
+    drop.update(stack)
+    return "".join(c for k, c in enumerate(b) if k not in drop)
+
+
+def clean_title(t: str) -> str:
+    """"<sup>1</sup>[The Recusant Witnesses Act, 1853]" -> "The Recusant Witnesses Act, 1853"."""
+    t = re.sub(r"</?sup>|\[\^\d+\]|\u27e6[^\u27e7]*\u27e7|\\", "", t)
+    t = re.sub(r"^\s*\d{1,2}(?=\s*\[)", "", t).strip()
+    if t.startswith("[") and t.endswith("]") and t.count("[") == 1:
+        t = t[1:-1]
+    return re.sub(r"\s+", " ", t).strip()
+
+
 def _q(s: str) -> str:
     return s.replace("\\", "\\\\").replace('"', "'")
 
@@ -697,20 +882,21 @@ def _block_before_actno(blocks: list[str]) -> str:
 
 
 def _title_block(blocks: list[str], title: str) -> list[str]:
-    """The block that only repeats the title (often with a footnote mark) becomes the # heading; other # lines are demoted."""
+    """The block that only repeats the title (often with a footnote mark) becomes the # heading, a second copy is folded into it,
+    other # lines are demoted."""
     want = norm_title(title)
-    out, done = [], False
+    out: list[str] = []
+    at = None
     for b in blocks:
-        plain = re.sub(r"\[\^\d+\]|</?sup>|\*|\\", "", re.sub(r"\[\[[^\]|]*\\?\|([^\]]*)\]\]", r"\1", b)).strip()
-        if not done and not b.startswith(("#", ">")) and norm_title(plain) == want:
+        plain = re.sub(r"\[\^\d+\]|</?sup>|\*|\\|[\[\]]", "", re.sub(r"\[\[[^\]|]*\\?\|([^\]]*)\]\]", r"\1", re.sub(r"^#+\s*", "", b))).strip()
+        same = not b.startswith((">", "|")) and norm_title(plain) == want
+        if same and at is None:
             out.append("# " + title + "".join(re.findall(r"\[\^\d+\]", b)))
-            done = True
+            at = len(out) - 1
+        elif same:
+            out[at] += "".join(m for m in re.findall(r"\[\^\d+\]", b) if m not in out[at])
         elif re.match(r"^#\s", b):
-            if not done and norm_title(b[2:]) == want:
-                out.append(b)
-                done = True
-            elif not b.startswith("# " + title):
-                out.append("##" + b[1:])
+            out.append("##" + b[1:])
         else:
             out.append(b)
     return out
@@ -725,7 +911,7 @@ def convert(raw: bytes, url: str, scraped: str, cidx: dict | None = None, tidx: 
     blocks, meta = structure(blocks)
     from_head = re.sub(r"\s*\((?:[^()]*\d{4}[^()]*)\)\s*$", "", head_title)
     title = h1 if h1 and not ACTNO.match(h1) and not re.match(r"^\(", h1) else (before or from_head)
-    title = re.sub(r"\s+", " ", title or slug(url)).strip()
+    title = clean_title(title or slug(url))
     blocks = _title_block(blocks, title)
     body = "\n\n".join(blocks)
     stem = "nasir/" + slug(url)
@@ -757,11 +943,19 @@ def convert(raw: bytes, url: str, scraped: str, cidx: dict | None = None, tidx: 
             block = link_cites(block, cidx, stems or {})
         return link_titles(block, tidx, "") if tidx else block
 
-    body = link_sections("\n\n".join(_balance(linked(b)) if not b.startswith("#") else b for b in body.split("\n\n")), stem)
+    def tidy(b: str) -> str:
+        if b.startswith(("#", ">", "|")) or re.match(r"^\s*1\. <!--n:", b):
+            return b
+        return re.sub(r"(?m)^(\d{1,3})\. (?!<!--)", r"\1\\. ", _unbracket(b))
+
+    body = link_sections("\n\n".join(_balance(linked(tidy(b))) if not b.startswith("#") else b for b in body.split("\n\n")), stem)
     if not body.lstrip().startswith("# "):
         body = f"# {title}\n\n" + body
     if defs:
         body += "\n\n## Footnotes\n\n" + "\n".join(defs)
+    from bdlaw_scraper.clauses import anchor_and_link
+    body = re.sub(r"\*{4,}", "", body)
+    body = re.sub(r"(<!--n:\([^)]*\)-->)[^\S\n]{2,}", r"\1 ", anchor_and_link(body, "0").replace("[[bdlaws-act-0#", "[[#"))  # ids on every list item, "clause (a) of sub-section (2) of section 3" linked
     return "\n".join(fm) + "\n" + body.rstrip() + "\n", title
 
 
