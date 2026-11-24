@@ -38,10 +38,10 @@ def _group(kind: str) -> str:
     return "act"
 
 
-def build_index(folder: Path) -> dict[tuple[str, int, int], str | None]:
+def build_index(folder: Path, pattern: str = "bdlaws-act-[0-9]*.md") -> dict[tuple[str, int, int], str | None]:
     """(kind group, number, year) -> act stem; None when two acts share the key."""
     idx: dict[tuple[str, int, int], str | None] = {}
-    for p in folder.rglob("act-[0-9]*.md"):
+    for p in folder.rglob(pattern):
         head = p.read_text(encoding="utf-8")[:3000]
         f = {k: (re.search(rf'^{k}: "?([^"\n]*)', head, re.M) or [None, ""])[1] for k in ("act_kind", "act_no_value", "act_year")}
         if not (f["act_no_value"] and f["act_year"]):
@@ -91,7 +91,7 @@ def link_citations(text: str, idx: dict, self_stem: str = "") -> tuple[str, int]
 def link_folder(folder: Path, log=None) -> int:
     idx = build_index(folder)
     total = 0
-    for p in folder.rglob("act-[0-9]*.md"):
+    for p in folder.rglob("bdlaws-act-[0-9]*.md"):
         t = p.read_text(encoding="utf-8")
         new, n = link_citations(t, idx, p.stem)
         if n:
@@ -103,7 +103,7 @@ def link_folder(folder: Path, log=None) -> int:
 
 
 if __name__ == "__main__":
-    idx = {("act", 45, 1860): "act-11"}
+    idx = {("act", 45, 1860): "bdlaws-act-11"}
     s, n = link_citations('x Penal Code (XLV of 1860) y [[act-1|A (XLV of 1860)]] The Penal Code (Act No. XLV of 1860).', idx)
     assert n == 2 and s.startswith("x [[act-11\\|Penal Code]] (XLV of 1860)"), s
     print("ok")

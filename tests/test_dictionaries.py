@@ -76,22 +76,22 @@ def test_merge_duplicates_keeps_different_definitions():
 def test_act_links_names_and_sections(tmp_path: Path):
     from bdlaw_scraper.dictionaries import ActLinks
 
-    (tmp_path / "act-5.md").write_text('---\ntitle: "The Evidence Act, 1872"\n---\nx ^sec-30\n')
-    (tmp_path / "act-9.md").write_text('---\ntitle: "The Penal Code, 1860"\n---\nx\n')
+    (tmp_path / "bdlaws-act-5.md").write_text('---\ntitle: "The Evidence Act, 1872"\n---\nx ^sec-30\n')
+    (tmp_path / "bdlaws-act-9.md").write_text('---\ntitle: "The Penal Code, 1860"\n---\nx\n')
     links = ActLinks(tmp_path)
     assert links.link("See, section 30, the Evidence Act, 1872 (Act No. I of 1872)") == (
-        "See, section [[act-5#^sec-30|30]], the [[act-5|Evidence Act, 1872]] (Act No. I of 1872)"
+        "See, section [[bdlaws-act-5#^sec-30|30]], the [[bdlaws-act-5|Evidence Act, 1872]] (Act No. I of 1872)"
     )
     # section 3 is not an anchor (only ^sec-30 is): the act links, the section does not
-    assert links.link("section 3, the Evidence Act, 1872") == "section 3, the [[act-5|Evidence Act, 1872]]"
-    assert links.link("Section 99 of the Penal Code, 1860") == "Section 99 of the [[act-9|Penal Code, 1860]]"
+    assert links.link("section 3, the Evidence Act, 1872") == "section 3, the [[bdlaws-act-5|Evidence Act, 1872]]"
+    assert links.link("Section 99 of the Penal Code, 1860") == "Section 99 of the [[bdlaws-act-9|Penal Code, 1860]]"
     assert links.link("Unknown Act, 1999") == "Unknown Act, 1999"
 
 
 def test_act_titles_with_a_trailing_note_still_link(tmp_path: Path):
     from bdlaw_scraper.dictionaries import ActLinks
 
-    (tmp_path / "act-7.md").write_text('---\ntitle: "The State Acquisition and Tenancy Act, 1950 (East Bengal Act)"\n---\n')
+    (tmp_path / "bdlaws-act-7.md").write_text('---\ntitle: "The State Acquisition and Tenancy Act, 1950 (East Bengal Act)"\n---\n')
     assert ActLinks(tmp_path).link("the State Acquisition and Tenancy Act, 1950 (XXVIII of 1951)") == (
-        "the [[act-7|State Acquisition and Tenancy Act, 1950]] (XXVIII of 1951)"
+        "the [[bdlaws-act-7|State Acquisition and Tenancy Act, 1950]] (XXVIII of 1951)"
     )

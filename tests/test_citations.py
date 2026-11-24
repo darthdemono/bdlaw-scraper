@@ -7,14 +7,14 @@ def test_roman():
 
 
 def test_penal_code_is_linked():
-    idx = {("act", 45, 1860): "act-11"}
+    idx = {("act", 45, 1860): "bdlaws-act-11"}
     out, n = link_citations("Penal Code (XLV of 1860) এর অধীন", idx)
-    assert n == 1 and out.startswith("[[act-11\\|Penal Code]] (XLV of 1860)")
+    assert n == 1 and out.startswith("[[bdlaws-act-11\\|Penal Code]] (XLV of 1860)")
 
 
 def test_existing_links_and_unknown_acts_untouched():
-    idx = {("act", 45, 1860): "act-11"}
-    text = "[[act-11\\|Penal Code (XLV of 1860)]] and Foo Act (IX of 1900)"
+    idx = {("act", 45, 1860): "bdlaws-act-11"}
+    text = "[[bdlaws-act-11\\|Penal Code (XLV of 1860)]] and Foo Act (IX of 1900)"
     assert link_citations(text, idx) == (text, 0)
 
 

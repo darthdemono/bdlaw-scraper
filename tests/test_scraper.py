@@ -148,15 +148,15 @@ class TestConvertLists:
 
         known = {"64", "65", "66", "445"}
         out = _linkify_section_refs("In sections 64, 65, 66 and 445, the word", "11", known)
-        assert "[[act-11#^sec-64\\|sections 64]]" in out
+        assert "[[bdlaws-act-11#^sec-64\\|sections 64]]" in out
         for n in ("65", "66", "445"):
-            assert f"[[act-11#^sec-{n}\\|{n}]]" in out
+            assert f"[[bdlaws-act-11#^sec-{n}\\|{n}]]" in out
 
     def test_a_quantity_after_a_section_is_not_linked(self):
         from bdlaw_scraper.scraper import _linkify_section_refs
 
         out = _linkify_section_refs("sections 3 and 4 years", "11", {"3", "4"})
-        assert "[[act-11#^sec-3" in out and "sec-4" not in out
+        assert "[[bdlaws-act-11#^sec-3" in out and "sec-4" not in out
 
     def test_a_list_item_number_on_the_next_line_is_not_a_section(self):
         from bdlaw_scraper.scraper import _linkify_section_refs
@@ -189,8 +189,8 @@ class TestConvertLists:
 
         known = {"3", "128", "132", "135"}
         out = _linkify_section_refs("অর্থ ধারা ৩ এর অধীন; ধারা ১২৮, ১৩২ ও ১৩৫ এবং উপ-ধারা (৩)", "9", known)
-        assert "[[act-9#^sec-3\\|ধারা ৩]]" in out
-        assert "[[act-9#^sec-132\\|১৩২]]" in out and "[[act-9#^sec-135\\|১৩৫]]" in out
+        assert "[[bdlaws-act-9#^sec-3\\|ধারা ৩]]" in out
+        assert "[[bdlaws-act-9#^sec-132\\|১৩২]]" in out and "[[bdlaws-act-9#^sec-135\\|১৩৫]]" in out
         assert "উপ-ধারা (৩)" in out
 
     def test_references_to_other_acts_are_not_linked(self):
@@ -218,10 +218,10 @@ class TestConvertLists:
         from bdlaw_scraper.scraper import _drop_unmatched_closers
 
         assert _drop_unmatched_closers("a determine.]]") == "a determine."
-        assert _drop_unmatched_closers("[[act-1|x]] and [^2] [ * * * ]") == "[[act-1|x]] and [^2] [ * * * ]"
+        assert _drop_unmatched_closers("[[bdlaws-act-1|x]] and [^2] [ * * * ]") == "[[bdlaws-act-1|x]] and [^2] [ * * * ]"
         # an amendment bracket around several lines goes away with both ends
         assert _drop_unmatched_closers("[line one\nline two]") == "line one\nline two"
-        assert _drop_unmatched_closers("[[act-1\\|x]] [^2] [ * * * ]") == "[[act-1\\|x]] [^2] [ * * * ]"
+        assert _drop_unmatched_closers("[[bdlaws-act-1\\|x]] [^2] [ * * * ]") == "[[bdlaws-act-1\\|x]] [^2] [ * * * ]"
 
     def test_bengali_bracketed_text_is_not_a_footnote_number(self):
         from bdlaw_scraper.scraper import _transform_footnotes
@@ -233,10 +233,10 @@ class TestConvertLists:
 
         from bdlaw_scraper.scraper import relink_missing_acts
 
-        (tmp_path / "act-1.md").write_text("see [[act-1\\|Self]] and [[act-9#^sec-3\\|Gone Act]]", encoding="utf-8")
+        (tmp_path / "bdlaws-act-1.md").write_text("see [[bdlaws-act-1\\|Self]] and [[bdlaws-act-9#^sec-3\\|Gone Act]]", encoding="utf-8")
         assert relink_missing_acts(tmp_path, logging.getLogger("t")) == 1
-        out = (tmp_path / "act-1.md").read_text(encoding="utf-8")
-        assert "[[act-1\\|Self]]" in out and "[Gone Act](http://bdlaws.minlaw.gov.bd/act-9.html)" in out
+        out = (tmp_path / "bdlaws-act-1.md").read_text(encoding="utf-8")
+        assert "[[bdlaws-act-1\\|Self]]" in out and "[Gone Act](http://bdlaws.minlaw.gov.bd/act-9.html)" in out
 
     def test_markdown_renderers_ignore_the_marker_comment(self):
         result = convert_lists("(1) Only")
@@ -284,9 +284,9 @@ class TestStripAnnotationBrackets:
         assert "added by amendment" in result
 
     def test_preserves_wikilink(self):
-        text = "see [[act-430\\|Bangladesh Laws Act]] for details"
+        text = "see [[bdlaws-act-430\\|Bangladesh Laws Act]] for details"
         result = _strip_annotation_brackets(text)
-        assert "[[act-430\\|Bangladesh Laws Act]]" in result
+        assert "[[bdlaws-act-430\\|Bangladesh Laws Act]]" in result
 
     def test_preserves_footnote_ref(self):
         result = _strip_annotation_brackets("text[^5] here")
@@ -297,9 +297,9 @@ class TestStripAnnotationBrackets:
         assert "[ * * * ]" in result
 
     def test_nested_wikilink_then_annotation(self):
-        text = "[[act-1\\|Penal Code]] [amended 1973]"
+        text = "[[bdlaws-act-1\\|Penal Code]] [amended 1973]"
         result = _strip_annotation_brackets(text)
-        assert "[[act-1\\|Penal Code]]" in result
+        assert "[[bdlaws-act-1\\|Penal Code]]" in result
         assert "amended 1973" in result
         assert "[amended 1973]" not in result
 
@@ -334,24 +334,23 @@ class TestTableToMarkdown:
         assert "| C | D |" in result
         assert "---" in result
 
-    def test_colspan(self):
+    def test_colspan_becomes_an_html_table(self):
         html = "<table><tr><td>A</td><td>B</td></tr><tr><td colspan='2'>Full</td></tr></table>"
         result = _table_to_markdown(self._soup(html))
-        assert "Full" in result
-        # Full row has 2 columns: text + empty
-        full_row = [l for l in result.splitlines() if "Full" in l][0]
-        assert full_row.count("|") >= 3
+        assert result.startswith("<table>") and '<td colspan="2">Full</td>' in result and "|" not in result
 
-    def test_rowspan(self):
+    def test_rowspan_becomes_an_html_table(self):
         html = "<table><tr><td rowspan='2'>Span</td><td>R1</td></tr><tr><td>R2</td></tr></table>"
         result = _table_to_markdown(self._soup(html))
-        lines = [l for l in result.splitlines() if l.startswith("|") and "---" not in l and l.strip() != "|  |  |"]
-        # Span should appear once; R2 row should have empty first cell
-        assert any("Span" in l for l in lines)
-        r2_line = [l for l in lines if "R2" in l]
-        assert r2_line, "R2 not found in output"
-        # first cell of R2 row should be empty (covered by rowspan)
-        assert r2_line[0].startswith("|  |") or "| |" in r2_line[0]
+        assert '<td rowspan="2">Span</td>' in result and "<td>R2</td>" in result
+
+    def test_ragged_rows_become_an_html_table(self):
+        result = _table_to_markdown(self._soup("<table><tr><td>A</td><td>B</td></tr><tr><td>C</td></tr></table>"))
+        assert result.startswith("<table>") and "<td>C</td>" in result
+
+    def test_even_tables_stay_markdown(self):
+        result = _table_to_markdown(self._soup("<table><tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></table>"))
+        assert result.count("|") > 6 and "<table>" not in result
 
     def test_pipe_escaped_in_cell(self):
         html = "<table><tr><td>A | B</td></tr></table>"
@@ -551,7 +550,7 @@ class TestParseFootnotes:
         assert len(fi.notes) == 1
         num, text = fi.notes[0]
         assert num == 1
-        assert "[[act-430\\|Bangladesh Laws Act, 1973]]" in text
+        assert "[[bdlaws-act-430\\|Bangladesh Laws Act, 1973]]" in text
 
     def test_no_container(self):
         soup = BeautifulSoup("<div>nothing</div>", "lxml")
@@ -643,7 +642,7 @@ def test_preamble_keeps_footnote_reference():
 def test_open_editorial_bracket_before_wikilink_is_dropped():
     from bdlaw_scraper.scraper import _drop_unmatched_closers
 
-    assert _drop_unmatched_closers("by the [[[act-354|Customs Act]].") == "by the [[act-354|Customs Act]]."
+    assert _drop_unmatched_closers("by the [[[bdlaws-act-354|Customs Act]].") == "by the [[bdlaws-act-354|Customs Act]]."
 
 
 def test_bracket_followed_by_paren_in_heading_is_escaped():
@@ -720,13 +719,13 @@ def _lk(text):
 
 
 def test_bengali_subpart_tail_is_part_of_the_link():
-    assert _lk("ধারা ৫(২)(ক) এর বিধান") == "[[act-9#^sec-5\\|ধারা ৫(২)(ক)]] এর বিধান"
-    assert _lk("ধারা ৫ এর উপ-ধারা (২) এর দফা (ক) অনুযায়ী") == "[[act-9#^sec-5\\|ধারা ৫ এর উপ-ধারা (২) এর দফা (ক)]] অনুযায়ী"
-    assert _lk("ধারা ৫ এ") == "[[act-9#^sec-5\\|ধারা ৫]] এ"
+    assert _lk("ধারা ৫(২)(ক) এর বিধান") == "[[bdlaws-act-9#^sec-5\\|ধারা ৫(২)(ক)]] এর বিধান"
+    assert _lk("ধারা ৫ এর উপ-ধারা (২) এর দফা (ক) অনুযায়ী") == "[[bdlaws-act-9#^sec-5\\|ধারা ৫ এর উপ-ধারা (২) এর দফা (ক)]] অনুযায়ী"
+    assert _lk("ধারা ৫ এ") == "[[bdlaws-act-9#^sec-5\\|ধারা ৫]] এ"
 
 
 def test_bengali_number_first_reference():
-    assert _lk("৫ ও ৬ ধারার বিধান") == "[[act-9#^sec-5\\|৫]] ও [[act-9#^sec-6\\|৬]] ধারার বিধান"
+    assert _lk("৫ ও ৬ ধারার বিধান") == "[[bdlaws-act-9#^sec-5\\|৫]] ও [[bdlaws-act-9#^sec-6\\|৬]] ধারার বিধান"
     assert _lk("ধারাবাহিক ৫ দিন") == "ধারাবাহিক ৫ দিন"
 
 
@@ -741,7 +740,7 @@ def test_other_act_reference_stays_unlinked_in_both_scripts():
 
 
 def test_english_tail_is_part_of_the_link():
-    assert _lk("under section 5(2)(a) the") == "under [[act-9#^sec-5\\|section 5(2)(a)]] the"
+    assert _lk("under section 5(2)(a) the") == "under [[bdlaws-act-9#^sec-5\\|section 5(2)(a)]] the"
 
 
 def test_bengali_cleanup_fixes_danda_artefacts_and_spacing():
@@ -818,10 +817,10 @@ def test_a_case_ending_after_an_act_link_goes_inside_the_link():
         return _tag_to_md_text(BeautifulSoup(html, "html.parser").p).strip()
 
     link = '<a href="http://bdlaws.minlaw.gov.bd/act-957.html">গণপ্রজাতন্ত্রী বাংলাদেশের সংবিধান</a>'
-    assert md(f"<p>যেহেতু {link}ের ৮৫ অনুচ্ছেদ</p>") == "যেহেতু [[act-957\\|গণপ্রজাতন্ত্রী বাংলাদেশের সংবিধানের]] ৮৫ অনুচ্ছেদ"
-    assert md(f"<p>{link}ে সকল</p>").startswith("[[act-957\\|গণপ্রজাতন্ত্রী বাংলাদেশের সংবিধানে]]")
+    assert md(f"<p>যেহেতু {link}ের ৮৫ অনুচ্ছেদ</p>") == "যেহেতু [[bdlaws-act-957\\|গণপ্রজাতন্ত্রী বাংলাদেশের সংবিধানের]] ৮৫ অনুচ্ছেদ"
+    assert md(f"<p>{link}ে সকল</p>").startswith("[[bdlaws-act-957\\|গণপ্রজাতন্ত্রী বাংলাদেশের সংবিধানে]]")
     # a glued separate word is not an ending
-    assert md(f"<p>{link}রহিতক্রমে</p>") == "[[act-957\\|গণপ্রজাতন্ত্রী বাংলাদেশের সংবিধান]]রহিতক্রমে"
+    assert md(f"<p>{link}রহিতক্রমে</p>") == "[[bdlaws-act-957\\|গণপ্রজাতন্ত্রী বাংলাদেশের সংবিধান]]রহিতক্রমে"
 
 
 def test_a_sub_clause_marker_without_a_space_is_a_list_item():
