@@ -31,7 +31,7 @@ def _with_alias(fm: str, alias: str) -> str:
 def organize(folder: Path) -> int:
     """Move every act-N.md under folder (flat or already filed) into folder/<year>/ and add its old address as an alias."""
     moved = 0
-    for p in sorted(folder.rglob("act-[0-9]*.md")):
+    for p in sorted(folder.rglob("bdlaws-act-[0-9]*.md")):
         text = p.read_text(encoding="utf-8")
         m = _FM.match(text)
         if not m:

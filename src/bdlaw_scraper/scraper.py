@@ -62,6 +62,7 @@ import click
 import requests
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from bs4 import BeautifulSoup, NavigableString, Tag
+from bs4.element import Comment
 from tenacity import (
     before_sleep_log,
     retry,
@@ -834,7 +835,7 @@ def _tag_to_md_text(node: object, scraper: Optional[Scraper] = None) -> str:
                 end = _act_link_ending(node)
                 if end:
                     clean_text += str(node.next_sibling)[:end]  # type: ignore[union-attr]
-                return f"[[act-{m.group(1)}\\|{clean_text}]]"
+                return f"[[bdlaws-act-{m.group(1)}\\|{clean_text}]]"
             if re.fullmatch(r"\d+", text):
                 return f"[{text}]"
             return f"[{text}]({full_href})"
@@ -2634,7 +2635,7 @@ def _linkify_section_refs(
                 return label + (tail if single else "")
             if single and tail:
                 label += tail  # "section 5(2)(a)", "ধারা ৫ এর উপ-ধারা (২)": the whole reference is the link
-            return f"[[act-{act_number}#^sec-{anchor}\\|{label}]]"
+            return f"[[bdlaws-act-{act_number}#^sec-{anchor}\\|{label}]]"
 
         # Link every number of a list; the first keeps the word ("sections 64"), the rest are bare.
         return _RE_SEC_NUM_IN_LIST.sub(link, items)
@@ -2643,7 +2644,7 @@ def _linkify_section_refs(
         # "৫ ও ৬ ধারা": link the numbers, leave the word where it is
         def link(n: re.Match) -> str:
             anchor = _secnum_to_block_id(n.group(0))
-            return f"[[act-{act_number}#^sec-{anchor}\\|{n.group(0)}]]" if anchor in known_sections else n.group(0)
+            return f"[[bdlaws-act-{act_number}#^sec-{anchor}\\|{n.group(0)}]]" if anchor in known_sections else n.group(0)
 
         return _RE_SEC_NUM_IN_LIST.sub(link, m.group("nums")) + m.string[m.end("nums") : m.end()]
 
@@ -2682,6 +2683,56 @@ def _names_other_act(before: str, after: str) -> bool:
     return bool(_RE_OTHER_ACT_BEFORE_BN.search(before)) and not _RE_THIS_ACT_BEFORE_BN.search(before)
 
 
+def _cell_html(node) -> str:
+    """Inline HTML of a table cell: bold, italic, sub/superscript, line breaks and links survive; everything else is its text."""
+    import html as _html
+    out = []
+    for ch in node.children:
+        if isinstance(ch, NavigableString) and not isinstance(ch, Comment):
+            out.append(_html.escape(re.sub(r"[\xa0\u200b\s]+", " ", str(ch))))
+        elif isinstance(ch, Tag):
+            n = ch.name.lower()
+            inner = _cell_html(ch)
+            if n in ("b", "strong"):
+                out.append(f"<b>{inner}</b>" if inner.strip() else inner)
+            elif n in ("i", "em"):
+                out.append(f"<i>{inner}</i>" if inner.strip() else inner)
+            elif n in ("sup", "sub"):
+                out.append(f"<{n}>{inner}</{n}>" if inner.strip() else inner)
+            elif n == "br":
+                out.append("<br>")
+            elif n == "a" and ch.get("href"):
+                m = _RE_BDLAWS_ACT.match(urljoin(BASE_URL, str(ch["href"])))
+                href = f"/bdlaws-act-{m.group(1)}" if m else _html.escape(str(ch["href"]), quote=True)
+                out.append(f'<a href="{href}">{inner}</a>' if inner.strip() else inner)
+            else:
+                out.append(inner)
+    return "".join(out).strip()
+
+
+def _table_grid_ragged(table: Tag) -> bool:
+    """True when a Markdown table would not look like the original: merged cells, or rows of different widths."""
+    rows = [tr.find_all(["td", "th"], recursive=False) for tr in table.find_all("tr")]
+    rows = [r for r in rows if r]
+    if any(td.get("colspan") not in (None, "", "1") or td.get("rowspan") not in (None, "", "1") for r in rows for td in r):
+        return True
+    return len({len(r) for r in rows}) > 1 or bool(table.find("table"))
+
+
+def _table_to_html(table: Tag) -> str:
+    """The table as a plain HTML table, spans and all: a Markdown grid cannot show merged cells."""
+    rows = []
+    for tr in table.find_all("tr"):
+        cells = []
+        for td in tr.find_all(["td", "th"], recursive=False):
+            attrs = "".join(f' {k}="{int(td[k])}"' for k in ("colspan", "rowspan") if str(td.get(k, "")).isdigit() and int(td[k]) > 1)
+            tag = "th" if td.name.lower() == "th" else "td"
+            cells.append(f"<{tag}{attrs}>{_cell_html(td)}</{tag}>")
+        if cells:
+            rows.append("<tr>" + "".join(cells) + "</tr>")
+    return "<table>\n" + "\n".join(rows) + "\n</table>" if rows else ""
+
+
 def _table_to_markdown(table: Tag) -> str:
     """Convert an HTML table to a Markdown table, respecting rowspan and colspan.
 
@@ -2696,6 +2747,8 @@ def _table_to_markdown(table: Tag) -> str:
     @param table  BeautifulSoup Tag for the <table> element.
     @return       GFM Markdown table string, or "" if the table has no content.
     """
+    if _table_grid_ragged(table):
+        return _table_to_html(table)
     grid: dict[tuple[int, int], str] = {}
     occupied: set[tuple[int, int]] = set()
 
@@ -3438,7 +3491,13 @@ def _final_cleanup(md: str) -> str:
     @param md  Raw assembled Markdown string.
     @return    Cleaned string ending with a single newline.
     """
-    cleaned = "\n".join(line.rstrip() for line in md.split("\n"))
+    from bdlaw_scraper.nasir_md import _strip_amendment_brackets
+
+    # "[^3][except [^4][a Metropolitan Area]]": the footnote already says the words were added, so the [ ] round them go
+    cleaned = "\n".join(
+        (_strip_amendment_brackets(line) if re.search(r"\[\^\d+\]\s*\[(?!\^|\[)", line) and not re.match(r"\[\^\d+\]:", line) else line).rstrip()
+        for line in md.split("\n")
+    )
     return RE_MULTI_NEWLINE.sub("\n\n", cleaned).strip() + "\n"
 
 
@@ -3667,7 +3726,7 @@ def _scrape_all_acts(
     completed = _load_progress(output_dir)
 
     def run_one(act_num: int) -> tuple[int, str]:
-        out_file = output_dir / f"act-{act_num}.md"
+        out_file = output_dir / f"bdlaws-act-{act_num}.md"
         if act_num in completed or (skip_existing and out_file.exists()):
             return act_num, "skip"
         try:
@@ -3735,7 +3794,7 @@ def _scrape_all_acts(
     from .citations import link_folder
 
     link_folder(output_dir, log)
-    generate_index(output_dir, output_dir.parent / "act-index.md", log)
+    generate_index(output_dir, output_dir.parent / "bd-act-index.md", log)
 
 
 # ---------------------------------------------------------------------------
@@ -3743,7 +3802,7 @@ def _scrape_all_acts(
 # ---------------------------------------------------------------------------
 
 
-_RE_ACT_WIKILINK = re.compile(r"\[\[act-(\d+)(?:#\^[A-Za-z0-9-]+)?\\\|([^\]]*)\]\]")
+_RE_ACT_WIKILINK = re.compile(r"\[\[bdlaws-act-(\d+)(?:#\^[A-Za-z0-9-]+)?\\\|([^\]]*)\]\]")
 
 
 def relink_missing_acts(output_dir: Path, log: logging.Logger) -> int:
@@ -3752,21 +3811,21 @@ def relink_missing_acts(output_dir: Path, log: logging.Logger) -> int:
     The source site links to act numbers it no longer serves. A wikilink to a file that does not
     exist is a dead link, so it becomes [text](official url).
 
-    @param output_dir  Directory containing the act-*.md files.
+    @param output_dir  Directory containing the bdlaws-act-*.md files.
     @param log         Logger instance.
     @return            Number of links rewritten.
     """
-    present = {p.stem for p in output_dir.rglob("act-[0-9]*.md")}
+    present = {p.stem for p in output_dir.rglob("bdlaws-act-[0-9]*.md")}
     changed = 0
 
     def fix(m: re.Match) -> str:
         nonlocal changed
-        if f"act-{m.group(1)}" in present:
+        if f"bdlaws-act-{m.group(1)}" in present:
             return m.group(0)
         changed += 1
         return f"[{m.group(2)}]({BASE_URL}/act-{m.group(1)}.html)"
 
-    for path in output_dir.rglob("act-[0-9]*.md"):
+    for path in output_dir.rglob("bdlaws-act-[0-9]*.md"):
         text = path.read_text(encoding="utf-8")
         new = _RE_ACT_WIKILINK.sub(fix, text)
         if new != text:
@@ -3779,14 +3838,14 @@ def relink_missing_acts(output_dir: Path, log: logging.Logger) -> int:
 def generate_index(output_dir: Path, index_file: Path, log: logging.Logger) -> None:
     """Read YAML frontmatter from all act-*.md files and write a Markdown index table.
 
-    Scans output_dir for files matching "act-*.md", parses each file's
+    Scans output_dir for files matching "bdlaws-act-*.md", parses each file's
     YAML frontmatter for act_id, title, and description, then writes
     act-index.md with a GFM table sorted numerically by act_id.
 
     Act names are rendered as [[act-N\\|Title]] wikilinks. Pipe characters
     in descriptions are escaped as \\| to protect table cell boundaries.
 
-    @param output_dir  Directory containing the act-*.md files.
+    @param output_dir  Directory containing the bdlaws-act-*.md files.
     @param index_file  Destination path for act-index.md.
     @param log         Logger instance.
     """
@@ -3822,7 +3881,7 @@ def generate_index(output_dir: Path, index_file: Path, log: logging.Logger) -> N
             rows.append((act_id, title, year, desc, cite))
 
     lines = [
-        "# Act Index",
+        "# BD Act Index",
         "",
         f"*{len(rows)} acts*",
         "",
@@ -3830,7 +3889,7 @@ def generate_index(output_dir: Path, index_file: Path, log: logging.Logger) -> N
         "| --- | --- | --- | --- | --- |",
     ]
     for act_id, title, year, desc, cite in rows:
-        lines.append(f"| {act_id} | {year} | [[act-{act_id}\\|{title}]] | {cite} | {desc} |")
+        lines.append(f"| {act_id} | {year} | [[bdlaws-act-{act_id}\\|{title}]] | {cite} | {desc} |")
     lines.append("")
 
     index_file.write_text("\n".join(lines), encoding="utf-8")

@@ -68,7 +68,7 @@ class Definition:
     terms: list[str]
     text: str
     subitems: list[tuple[int, str, str]]  # (depth, marker, text)
-    act: str  # "act-24"
+    act: str  # "bdlaws-act-24"
     act_title: str
     year: int
     date: str
@@ -151,7 +151,7 @@ def parse_act(text: str, act: str) -> list[Definition]:
     callouts anywhere in the act. Nested items under a definition are kept with it.
 
     @param text  Full markdown of the act, frontmatter included.
-    @param act   File stem used for wikilinks ("act-24").
+    @param act   File stem used for wikilinks ("bdlaws-act-24").
     @return      Definitions in document order.
     """
     fm = _frontmatter(text)
@@ -390,7 +390,7 @@ def build(acts_dir: Path) -> tuple[dict[str, str], int, int]:
     @return          ({note title: markdown}, term count, definition count).
     """
     all_defs: list[Definition] = []
-    for f in sorted(acts_dir.rglob("act-*.md")):
+    for f in sorted(acts_dir.rglob("bdlaws-act-*.md")):
         all_defs += parse_act(f.read_text(encoding="utf-8"), f.stem)
     groups = group_terms(all_defs)
     by_letter: dict[str, list[tuple[str, list[Definition]]]] = {}

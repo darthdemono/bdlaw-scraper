@@ -15,17 +15,17 @@ _RE_LIST_LINE = re.compile(r"^(\s*)\d+\. <!--n:\(([^()]{1,6})\)--> ")
 _RE_HAS_ID = re.compile(r" \^[A-Za-z0-9-]+$")
 _RE_WIKI = re.compile(r"\[\[[^\]]*\]\]")
 _MARK = r"\([A-Za-z0-9]{1,4}\)"
-_LEVEL = rf"(?:sub-?)?(?:clause|section|paragraph|proviso)s?\s+{_MARK}(?:\s*(?:,|and|or)\s*{_MARK})*\s+of\s+"
-_ROOT_PLAIN = r"(?:sections?|articles?)\s+(\d+[A-Z]{0,2})\b"
-_ROOT_LINK = r"\[\[act-(\d+)#\^(sec-[\w-]+)\\\|([^\]]*)\]\]"
+_LEVEL = rf"(?:sub-?sec\.?|(?:sub-?)?(?:clause|section|paragraph|proviso)s?)\s+{_MARK}(?:\s*(?:,|and|or)\s*{_MARK})*\s+of\s+"
+_ROOT_PLAIN = r"(?:sections?|sec\.|articles?)\s*(\d+[A-Z]{0,2})\b"
+_ROOT_LINK = r"\[\[bdlaws-act-(\d+)#\^(sec-[\w-]+)\\\|([^\]]*)\]\]"
 _RE_NESTED = re.compile(rf"(?P<lev>(?:{_LEVEL}){{1,3}})(?:(?P<link>{_ROOT_LINK})|(?P<plain>{_ROOT_PLAIN}))", re.IGNORECASE)
 # A section link that already names a clause in its label ("section 5(2)(a)", "ধারা ৬(১) এর দফা (ক)") goes to that
 # clause. Latin and Bengali markers alike: they are transliterated to ASCII ids.
-_RE_SEC_LINK = re.compile(r"\[\[act-(\d+)#\^(sec-[a-z0-9]+)\\\|([^\]]*)\]\]")
+_RE_SEC_LINK = re.compile(r"\[\[bdlaws-act-(\d+)#\^(sec-[a-z0-9]+)\\\|([^\]]*)\]\]")
 _RE_LABEL_MARK = re.compile(r"\(([^()\s]{1,4})\)")
 _RE_LABEL_NUM = re.compile(r"(?<![\w(])[0-9০-৯]+[A-Za-zক-হ]?(?![\w)])")
 _RE_REL_BN = re.compile(r"(?:উপ-?ধারা|দফা)\s*\(([^()\s]{1,4})\)(?!\s*(?:এর|র)?\s*(?:ধারা|অনুচ্ছেদ))")
-_RE_RELATIVE = re.compile(rf"\b(?:sub-?section|clause)\s+\(([A-Za-z0-9]{{1,4}})\)(?!\s*(?:,|and|or|of)\b)", re.IGNORECASE)
+_RE_RELATIVE = re.compile(rf"\b(?:sub-?sec(?:tion|\.)|clause)\s+\(([A-Za-z0-9]{{1,4}})\)(?!\s*(?:,|and|or|of)\b)", re.IGNORECASE)
 
 
 def _mark_id(mark: str) -> str:
@@ -34,7 +34,7 @@ def _mark_id(mark: str) -> str:
     return _secnum_to_block_id(mark)
 
 
-_RE_INSERTED = re.compile(r"^(\d+)[a-z]{1,2}$")
+_RE_INSERTED = re.compile(r"^(\d+)[a-zA-Z]{1,2}$")
 _RE_PLAIN_NUM = re.compile(r"^(\d+)$")
 
 
@@ -168,11 +168,11 @@ def link_clauses(md: str, act_number: str, known: set[str]) -> str:
             # "clauses (9), (12) and (38) of section 3": every clause gets its own link, then the section
             def one(x: re.Match) -> str:
                 ident = f"{base}-{_mark_id(x.group(0).strip('()'))}"
-                return f"[[act-{act_number}#^{ident}\\|{x.group(0)}]]" if ident in known else x.group(0)
+                return f"[[bdlaws-act-{act_number}#^{ident}\\|{x.group(0)}]]" if ident in known else x.group(0)
 
             root = label if m.group("link") else m.group("plain")
-            return f"{re.sub(_MARK, one, m.group('lev'))}[[act-{act_number}#^{base}\\|{root}]]"
-        return f"[[act-{act_number}#^{target(base, levels)}\\|{shown}]]"
+            return f"{re.sub(_MARK, one, m.group('lev'))}[[bdlaws-act-{act_number}#^{base}\\|{root}]]"
+        return f"[[bdlaws-act-{act_number}#^{target(base, levels)}\\|{shown}]]"
 
     def deepen(m: re.Match) -> str:
         act, base, label = m.groups()
@@ -180,7 +180,7 @@ def link_clauses(md: str, act_number: str, known: set[str]) -> str:
         if act != act_number or not marks or len(_RE_LABEL_NUM.findall(label)) != 1:
             return m.group(0)
         deep = target(base, [[x] for x in marks])
-        return m.group(0) if deep == base else f"[[act-{act_number}#^{deep}\\|{label}]]"
+        return m.group(0) if deep == base else f"[[bdlaws-act-{act_number}#^{deep}\\|{label}]]"
 
     known_sections = {k for k in known if re.fullmatch(r"sec-[a-z0-9]+", k)}
     lines = md.split("\n")
@@ -198,7 +198,7 @@ def link_clauses(md: str, act_number: str, known: set[str]) -> str:
         if cur and not in_notes:
             def rel(m: re.Match, cur=cur) -> str:
                 ident = f"{cur}-{_mark_id(m.group(1))}"
-                return f"[[act-{act_number}#^{ident}\\|{m.group(0)}]]" if ident in known else m.group(0)
+                return f"[[bdlaws-act-{act_number}#^{ident}\\|{m.group(0)}]]" if ident in known else m.group(0)
 
             parts = re.split(f"({_RE_WIKI.pattern})", line)
             line = "".join(p if p.startswith("[[") else _RE_REL_BN.sub(rel, _RE_RELATIVE.sub(rel, p)) for p in parts)
@@ -248,7 +248,7 @@ def link_footnote_clauses(md: str, act_number: str) -> str:
         def fix(m: re.Match) -> str:
             def one(x: re.Match) -> str:
                 a = f"{sec}-{x.group(1).lower()}"
-                return f"[[act-{act_number}#^{a}\\|({x.group(1)})]]" if a in anchors else x.group(0)
+                return f"[[bdlaws-act-{act_number}#^{a}\\|({x.group(1)})]]" if a in anchors else x.group(0)
             return re.sub(r"\(([0-9A-Za-z]+)\)", one, m.group(0))
 
         lines[i] = f"[^{d.group(1)}]: " + _FN_CLAUSES.sub(fix, d.group(2))
