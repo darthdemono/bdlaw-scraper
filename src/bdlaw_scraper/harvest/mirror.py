@@ -123,9 +123,9 @@ def crawl(http: Polite, con, cfg: dict, st: Status) -> None:
         if m and re.search(cfg["follow_re"], page):  # a list page with records: ask for the next offset
             con.execute("INSERT OR IGNORE INTO pages (url,depth) VALUES (?,0)", (cfg["paged"].format(t=m.group(1), o=int(m.group(2)) + cfg["step"]),))
         con.execute("UPDATE pages SET state='done' WHERE url=?", (url,))
+        con.commit()   # per page: a transaction held open for 20 slow fetches collided with the PDF downloader ("database is locked")
         done = con.execute("SELECT count(*) FROM pages WHERE state='done'").fetchone()[0]
         if done % 20 == 0:
-            con.commit()
             st.update("crawling", pages_done=done, pages_todo=con.execute("SELECT count(*) FROM pages WHERE state='todo'").fetchone()[0],
                       pdfs_found=con.execute("SELECT count(*) FROM files").fetchone()[0])
 
@@ -144,14 +144,19 @@ def _short_path(path: str) -> str:
 
 def download(http: Polite, con, root: Path, st: Status) -> None:
     todo = con.execute("SELECT url FROM files WHERE state IN ('todo','bad') AND tries<3").fetchall()
+    todo.sort(key=lambda r: urlparse(r[0]).netloc != http.host)  # the site's own files first, foreign mirrors after
+    dead: dict[str, int] = {}  # host -> consecutive empty failures; a host that stalls is skipped for this run
     for i, (url,) in enumerate(todo):
         p = urlparse(url)
+        if dead.get(p.netloc, 0) >= 3:
+            continue
         dest = root / "pdf" / p.netloc / _short_path(re.sub(r"[^\w.\-/]+", "_", p.path.lstrip("/")))
         state, size, sha = http.download(url, dest, magic=b"%PDF" if url.lower().split("?")[0].endswith(".pdf") else None)
+        dead[p.netloc] = dead.get(p.netloc, 0) + 1 if (state == "bad" and size == 0) else 0
         con.execute("UPDATE files SET state=?, path=?, size=?, sha256=COALESCE(NULLIF(?,''),sha256), tries=tries+? WHERE url=?",
                     ("ok" if state in ("ok", "exists") else "bad", str(dest) if state != "bad" else None, size, sha, 1 if state == "bad" else 0, url))
+        con.commit()   # per file: a transaction held across 25 downloads (about 50 s) blocked the crawler on every page
         if i % 25 == 0:
-            con.commit()
             st.update("downloading", remaining=len(todo) - i)
     con.commit()
 
