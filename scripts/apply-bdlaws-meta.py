@@ -11,6 +11,10 @@ apply = "--apply" in sys.argv
 volume = {n: int(v) for v, ns in json.loads((meta_dir / "volumes.json").read_text()).items() for n in ns}
 repealed: dict[int, str] = {}
 seen: set[int] = set()
+rf = meta_dir / "repealed.json"   # which acts each volume list marks [Repealed]; the banner (who repealed it) comes from meta.jsonl
+for v, ns in (json.loads(rf.read_text()) if rf.exists() else {}).items():
+    seen.update(json.loads((meta_dir / "volumes.json").read_text())[v])
+    repealed.update({n: "" for n in ns})
 mf = meta_dir / "meta.jsonl"
 for line in (mf.read_text().splitlines() if mf.exists() else []):
     r = json.loads(line)
@@ -33,12 +37,12 @@ for f in sorted(vault.rglob("bdlaws-act-[0-9]*.md")):
     if n in volume:
         add.append(f"volume: {volume[n]}"); vol += 1
     if n in repealed:
-        add += ['status: "Repealed"', f'repealed_note: "{q(repealed[n])}"']; rep += 1
+        add += ['status: "Repealed"'] + ([f'repealed_note: "{q(repealed[n])}"'] if repealed[n] else []); rep += 1
     elif n in seen:
         add.append('status: "In force"')
     body = re.sub(r"\A(?:> \[!Warning\] Repealed\n(?:> .*\n)*\n)", "", body)
     if n in repealed:
-        body = f"> [!Warning] Repealed\n> {repealed[n]}\n\n" + body
+        body = "> [!Warning] Repealed\n" + (f"> {repealed[n]}\n" if repealed[n] else "") + "\n" + body
     new = "---\n" + fm + ("\n" + "\n".join(add) if add else "") + "\n---\n" + body
     if new != t:
         changed += 1

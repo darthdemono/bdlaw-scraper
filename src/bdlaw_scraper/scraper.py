@@ -2426,7 +2426,7 @@ def _convert_word_ordinals(text: str) -> str:
     for i in hits + [None]:
         restart = i is not None and _ordinal_match(lines[i])[1] in ("First", "Firstly")  # a new series begins
         if run and (i is None or restart or between(run[-1], i)):
-            if len(run) >= 2:
+            if len(run) >= 2 or re.match(r"^(?:\[\^\d+\])*First\.\s*-", lines[run[0]]):  # a lone "First.-" is a list too: its Second and Third are in the next section
                 convert(run)
             run = []
         if i is not None:
@@ -2977,7 +2977,7 @@ def html_to_markdown(
     raw = _linkify_section_refs(raw, act_number, known_sections)
     if footnote_map:
         raw = _resolve_omissions(raw, footnote_map)
-    raw = _relocate_leading_footnotes(raw)
+    # leading footnote marks stay where the site has them (before the text they annotate)
     # ][^N] → [^N]: orphaned bracket closer before footnote ref.
     # (?<!\]) excludes ]], (?<!\* ) excludes [ * * * ], (?!\]) avoids ]][ corner.
     raw = re.sub(r"(?<!\])(?<!\* )(?<!\d)\](?!\])(\[\^\d+\])", r"\1", raw)
