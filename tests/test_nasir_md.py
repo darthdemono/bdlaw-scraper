@@ -48,3 +48,31 @@ def test_word_footnotes_date_preamble_and_bracket_removal():
 def test_unbalanced_emphasis_is_dropped_not_left_as_stray_stars():
     assert n._balance("see *ibid. and more") == "see ibid. and more"
     assert n._balance("keep *this* and **that**") == "keep *this* and **that**"
+
+
+def test_title_loses_footnote_mark_and_brackets():
+    from bdlaw_scraper.nasir_md import clean_title
+    assert clean_title("<sup>1</sup>[The Recusant Witnesses Act, 1853]") == "The Recusant Witnesses Act, 1853"
+
+
+def test_inline_notes_become_footnotes_and_unbalanced_note_ends_at_the_last_bracket():
+    from bdlaw_scraper.nasir_md import inline_notes
+    notes: list[str] = []
+    out = inline_notes("[(3A) “Director” means X ;]( Clause (3A) ins. by the Amdt Act, 1950 (84 of 1950), s. 2.);", notes)
+    assert out.startswith("⟦I:0⟧[(3A)") and "ins. by" in notes[0]
+    out = inline_notes("the manager (Subs. ibid., for the word “trustee.”.) or", notes)
+    assert "⟦I:1⟧" in out and "Subs. ibid." in notes[1]
+
+
+def test_a_sentence_broken_over_paragraphs_with_a_lone_reference_is_joined():
+    from bdlaw_scraper.nasir_md import structure
+    blocks, _ = structure(["3. Exempt.—The following shall be exempt from clause (a) of sub-section", "(2) of Section 3 and sub-section (1) of Sec. 5, namely:-", "(1) the issue of shares;"])
+    text = "\n\n".join(blocks)
+    assert "clause (a) of sub-section (2) of Section 3 and sub-section (1) of Sec. 5" in text
+    assert "<!--n:(1)--> the issue of shares;" in text
+
+
+def test_hyphen_inside_a_word_is_not_the_dash_after_a_section_title():
+    from bdlaw_scraper.nasir_md import structure
+    blocks, _ = structure(["2. Information and Co-ordination.—The Council shall act."])
+    assert "##### Section 2: Information and Co-ordination ^sec-2" in "\n".join(blocks)
