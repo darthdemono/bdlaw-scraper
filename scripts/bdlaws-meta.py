@@ -1,11 +1,13 @@
 """Fetch bdlaws volume lists and each act's summary page; keep the repealed banner and the volume of every act.
 
-usage: bdlaws-meta.py OUT_DIR   (writes OUT_DIR/meta.jsonl, resumable; one request every 1.5 s, plain http like the scraper)
+usage: bdlaws-meta.py OUT_DIR volumes|acts   (volumes.json and meta.jsonl, resumable; one request every 1.5 s, plain http like the scraper;
+run the two modes side by side: "acts" takes the act numbers from the vault so it does not wait for the volumes)
 """
 import json, re, sys, time, urllib.request
 from pathlib import Path
 
 out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
+mode = sys.argv[2] if len(sys.argv) > 2 else "both"
 BASE, UA = "http://bdlaws.minlaw.gov.bd", "Mozilla/5.0 (research crawler)"
 last = 0.0
 
@@ -30,15 +32,21 @@ def strip(h: str) -> str:
 
 vols_file = out / "volumes.json"
 vols = json.loads(vols_file.read_text()) if vols_file.exists() else {}
+rep_file = out / "repealed.json"   # volume -> acts the volume list marks [Repealed]
+reps = json.loads(rep_file.read_text()) if rep_file.exists() else {}
 for v in range(1, 59):
-    if str(v) in vols:
+    if mode == "acts" or (str(v) in vols and str(v) in reps):
         continue
     html = get(f"/volume-{v}.html")
     vols[str(v)] = sorted({int(n) for n in re.findall(r'href="/act-(?:details-)?(\d+)\.html"', html)})
+    reps[str(v)] = sorted({int(n) for n in re.findall(r'<a class="text-style-repealed" href="/act-(\d+)\.html"', html)})
     vols_file.write_text(json.dumps(vols))
+    rep_file.write_text(json.dumps(reps))
     print("volume", v, len(vols[str(v)]), flush=True)
+if mode == "volumes":
+    sys.exit(0)
 
-acts = sorted({n for ns in vols.values() for n in ns})
+acts = sorted({n for ns in reps.values() for n in ns})  # the banner with the repealing act is only needed for repealed acts
 done = set()
 mf = out / "meta.jsonl"
 if mf.exists():
