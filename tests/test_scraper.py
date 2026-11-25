@@ -870,3 +870,12 @@ def test_act_number_and_year_become_metadata():
     assert "VIII of 1851" in _ref_aliases(ref("( ACT NO. VIII OF 1851 )")) and "8 of 1851" in _ref_aliases(ref("( ACT NO. VIII OF 1851 )"))
     fm = _build_yaml_frontmatter("The X Act, 1851", "u", ["Legal"], act_number="1", act_ref=ref("( ACT NO. VIII OF 1851 )"))
     assert 'act_citation: "Act No. VIII of 1851"' in fm and "act_no_value: 8" in fm and "aliases:" in fm
+
+
+class TestSectionTables:
+    def test_a_grid_in_a_section_becomes_a_table_and_a_layout_table_stays_text(self):
+        from bs4 import BeautifulSoup
+        from bdlaw_scraper.scraper import _is_layout_table
+        grid = BeautifulSoup("<table><tr><td>Rate</td><td>Tax</td></tr><tr><td>First 1000</td><td>Nil</td></tr></table>", "html.parser").table
+        wrap = BeautifulSoup("<table><tr><td>One long clause</td></tr><tr><td>Another clause</td></tr></table>", "html.parser").table
+        assert not _is_layout_table(grid) and _is_layout_table(wrap)
