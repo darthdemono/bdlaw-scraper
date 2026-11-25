@@ -840,10 +840,30 @@ def _tag_to_md_text(node: object, scraper: Optional[Scraper] = None) -> str:
                 return f"[{text}]"
             return f"[{text}]({full_href})"
         return inner
+    if node.name == "table" and not any(not _is_layout_table(t) for t in node.find_parents("table")) and not _is_layout_table(node):  # type: ignore[union-attr]
+        md = _table_to_markdown(node)  # type: ignore[arg-type]
+        return f"\n\n{md}\n\n" if md else ""
     content = "".join(_tag_to_md_text(c, scraper) for c in node.children)  # type: ignore[union-attr]
     if node.name in _BLOCK_ELEMENTS:
         return "\n" + content + "\n"
     return content
+
+
+def _is_layout_table(table: Tag) -> bool:
+    """True unless the table is clean data: two or more filled columns, no table inside it, short cells.
+
+    A table that wraps whole clauses (with nested tables, long paragraphs, or one filled column) reads better as the
+    text it was before, so only real grids become Markdown or HTML tables.
+    """
+    if table.find("table"):
+        return True
+    rows = [[td.get_text(" ", strip=True) for td in tr.find_all(["td", "th"], recursive=False)] for tr in table.find_all("tr")]
+    rows = [r for r in rows if any(r)]
+    if len(rows) < 2 or max(len(c) for r in rows for c in r) > 400:
+        return True
+    width = max(len(r) for r in rows)
+    used = [c for c in range(width) if sum(1 for r in rows if c < len(r) and r[c]) > 0.25 * len(rows)]
+    return len(used) < 2
 
 
 # ---------------------------------------------------------------------------
@@ -2923,6 +2943,13 @@ def html_to_markdown(
         table.replace_with(_table_to_markdown(table) + "\n")
 
     raw = _tag_to_md_text(details_div, scraper)
+    tables: list[str] = []   # data tables go through the list and sentence rules untouched, and come back at the end
+
+    def _stash_table(m: re.Match) -> str:
+        tables.append(m.group(0).strip("\n"))
+        return f"\n\nQQTABLE{len(tables) - 1}QQ\n\n"
+
+    raw = re.sub(r"<table>.*?</table>|(?:^\|[^\n]*(?:\n|$))+", _stash_table, raw, flags=re.S | re.M)
     raw = _RE_RESIDUAL_HTML.sub("\n", raw)
     raw = _transform_footnotes(raw)
     raw = re.sub(r"[^\S\n]+", " ", raw)
@@ -2984,6 +3011,7 @@ def html_to_markdown(
     # Trailing stray ] from an unclosed editorial bracket; spares [ * * * ] and [^N].
     raw = re.sub(r"(?<!\])(?<!\* )(?<!\d)\]\s*$", "", raw.rstrip())
     raw = _drop_unmatched_closers(raw)
+    raw = re.sub(r"QQTABLE(\d+)QQ", lambda m: "\n\n" + tables[int(m.group(1))] + "\n\n", raw)
     raw = RE_MULTI_NEWLINE.sub("\n\n", raw)
 
     return raw.strip()

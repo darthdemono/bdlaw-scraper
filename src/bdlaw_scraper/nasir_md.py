@@ -472,8 +472,8 @@ def _plain(block: str) -> tuple[str, list[int], str]:
         if m:
             marks.append((i, m.group()))
             i += m.end()
-        elif block.startswith("**", i) or block[i] in "[]":
-            i += 2 if block.startswith("**", i) else 1
+        elif block.startswith("**", i) or block[i] in "[]*":
+            i += 2 if block.startswith("**", i) else 1  # Word splits one bold run into "**9*.* Levy of cess***.": every star is noise here
         else:
             out.append(block[i])
             idx.append(i)
@@ -494,7 +494,7 @@ BOLDTITLE = re.compile(r"^((?:\[\^\d+\]\s*)*)[\s.;:\[]*\*\*\[?(\d+(?:\.?[A-Z]{1,
 BOLDNODOT = re.compile(r"^((?:\[\^\d+\]\s*)*)[\s.;:\[]*\*\*\[?(\d+[A-Z]{0,2})\s+([A-Z][^*\n]{2,150}?)\s*[—–-]+\s*\*\*\s*(.*)$", re.S)  # "**3 Transfer of pending appeals—** (1) ..."
 
 
-def _section(block: str, period_mode: bool = False):
+def _section(block: str, period_mode: bool = False, expect: int | None = None):
     """(lead marks, number, title, rest) when the block opens a section, else None."""
     if block.startswith("#") or block.startswith(">"):
         return None
@@ -518,7 +518,8 @@ def _section(block: str, period_mode: bool = False):
         return ncm.group(1), ncm.group(2), "", ncm.group(3)
     plain, idx, allmarks = _plain(block)
     bold = bool(re.match(r"^[^\w]{0,4}\*\*[^\w]{0,3}\d", block))
-    for rx, ok in ((DASHED, True), (PERIOD, bold or period_mode)):
+    nxt = re.match(r"^[\s.;:]*(\d+)\.", plain)
+    for rx, ok in ((DASHED, True), (PERIOD, bold or period_mode or (expect is not None and nxt is not None and int(nxt.group(1)) == expect))):  # "37. Title. Text" that follows section 36
         m = rx.match(plain)
         if m and ok and "\n" not in m.group(2) and not re.search(r"[;:]\s+[A-Z]", m.group(2)):
             end = idx[m.end() - 1] + 1 if m.end() - 1 < len(idx) else len(block)
@@ -593,7 +594,7 @@ def structure(blocks: list[str]) -> tuple[list[str], dict]:
         return None
 
     nums = [int(m[1]) for b in queue if (m := _section(b, True)) and m[1].isdigit()]
-    period_mode = len(nums) >= 3 and nums == sorted(nums) and nums[0] == 1  # numbered "N. Title. Text" blocks that run 1, 2, 3...
+    period_mode = len(nums) >= 3 and nums == sorted(nums) and nums[0] <= 3 and len(set(nums)) >= len(nums) * 0.9  # numbered "N. Title. Text" blocks that run 1, 2, 3...
     out: list[str] = []
     sec: str | None = None
     prev: str | None = None
@@ -653,7 +654,7 @@ def structure(blocks: list[str]) -> tuple[list[str], dict]:
             sec, prev, order, started = f"art-{a.group(1).lower()}", None, [], True
             out.append(block)
             continue
-        m = _section(block, period_mode)
+        m = _section(block, period_mode, int(re.match(r"\d+", sec).group()) + 1 if sec and re.match(r"\d+", sec) else None)
         if m:
             started = True
             lead, sec, ttl, rest = m

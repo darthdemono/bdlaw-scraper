@@ -76,3 +76,15 @@ def test_hyphen_inside_a_word_is_not_the_dash_after_a_section_title():
     from bdlaw_scraper.nasir_md import structure
     blocks, _ = structure(["2. Information and Co-ordination.—The Council shall act."])
     assert "##### Section 2: Information and Co-ordination ^sec-2" in "\n".join(blocks)
+
+
+def test_section_without_a_dash_follows_the_previous_section_number():
+    from bdlaw_scraper.nasir_md import structure
+    blocks, _ = structure(["36. Delay.—The Court may extend time.", "37. Absence without leave. Any person subject to this Act who,—"])
+    assert "##### Section 37: Absence without leave ^sec-37" in "\n".join(blocks)
+
+
+def test_stars_that_split_the_number_and_the_period_do_not_hide_a_section():
+    from bdlaw_scraper.nasir_md import structure
+    blocks, _ = structure(["**8*.* Title one***.—*(1)* First.", "**9*.* Levy of cess***.—*(1)* For the purposes of this Ordinance."])
+    assert "##### Section 9: Levy of cess ^sec-9" in "\n".join(blocks)
