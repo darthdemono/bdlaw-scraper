@@ -60,7 +60,7 @@ def download(http: Polite, con, root: Path, st: Status) -> None:
         dest = root / "pdf" / f"div{div}" / str(year) / url.rsplit("/", 1)[-1]
         state, size, sha = http.download(url, dest)
         con.execute("UPDATE judgments SET pdf_state=?, pdf_path=?, size=?, sha256=COALESCE(NULLIF(?,''),sha256), tries=tries+? WHERE pdf_url=?",
-                    ("ok" if state in ("ok", "exists") else "bad", str(dest) if state != "bad" else None, size, sha, 1 if state == "bad" else 0, url))
+                    ("ok" if state in ("ok", "exists") else "bad", str(dest) if state in ("ok", "exists") else None, size, sha, 1 if state in ("bad", "gone") else 0, url))
         if i % 25 == 0:
             con.commit()
             c = dict(con.execute("SELECT pdf_state,count(*) FROM judgments GROUP BY 1").fetchall())

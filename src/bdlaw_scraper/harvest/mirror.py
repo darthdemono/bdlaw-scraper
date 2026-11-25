@@ -152,9 +152,9 @@ def download(http: Polite, con, root: Path, st: Status) -> None:
             continue
         dest = root / "pdf" / p.netloc / _short_path(re.sub(r"[^\w.\-/]+", "_", p.path.lstrip("/")))
         state, size, sha = http.download(url, dest, magic=b"%PDF" if url.lower().split("?")[0].endswith(".pdf") else None)
-        dead[p.netloc] = dead.get(p.netloc, 0) + 1 if (state == "bad" and size == 0) else 0
+        dead[p.netloc] = dead.get(p.netloc, 0) + 1 if (state == "bad" and size == 0) else (dead.get(p.netloc, 0) if state == "gone" else 0)  # a missing file (404) is not a block
         con.execute("UPDATE files SET state=?, path=?, size=?, sha256=COALESCE(NULLIF(?,''),sha256), tries=tries+? WHERE url=?",
-                    ("ok" if state in ("ok", "exists") else "bad", str(dest) if state != "bad" else None, size, sha, 1 if state == "bad" else 0, url))
+                    ("ok" if state in ("ok", "exists") else "bad", str(dest) if state in ("ok", "exists") else None, size, sha, 1 if state in ("bad", "gone") else 0, url))
         con.commit()   # per file: a transaction held across 25 downloads (about 50 s) blocked the crawler on every page
         if i % 25 == 0:
             st.update("downloading", remaining=len(todo) - i)
