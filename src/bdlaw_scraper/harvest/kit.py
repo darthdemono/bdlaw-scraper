@@ -178,7 +178,7 @@ class Polite:
                 if e.code == 416:  # range past the end: the .part is already whole
                     break
                 if e.code == 404:
-                    return "bad", 0, ""
+                    return "gone", 0, ""  # the file is not there: not a sign that the host is blocking us
                 if e.code in (403, 429):
                     blocked = e.code
                     time.sleep(30 * (attempt + 1))  # a single refusal is not a ban: wait and try again
