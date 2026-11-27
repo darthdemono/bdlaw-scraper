@@ -148,7 +148,7 @@ def download(http: Polite, con, root: Path, st: Status) -> None:
     dead: dict[str, int] = {}  # host -> consecutive empty failures; a host that stalls is skipped for this run
     for i, (url,) in enumerate(todo):
         p = urlparse(url)
-        if dead.get(p.netloc, 0) >= 3:
+        if dead.get(p.netloc, 0) >= 40:  # a run of bad files (old paths that 404) must not stop a host that serves the rest
             continue
         dest = root / "pdf" / p.netloc / _short_path(re.sub(r"[^\w.\-/]+", "_", p.path.lstrip("/")))
         state, size, sha = http.download(url, dest, magic=b"%PDF" if url.lower().split("?")[0].endswith(".pdf") else None)
