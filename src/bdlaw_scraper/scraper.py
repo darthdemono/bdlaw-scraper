@@ -840,6 +840,8 @@ def _tag_to_md_text(node: object, scraper: Optional[Scraper] = None) -> str:
                 return f"[{text}]"
             return f"[{text}]({full_href})"
         return inner
+    if node.name == "table":
+        _flatten_trivial_tables(node)  # type: ignore[arg-type]
     if node.name == "table" and not any(not _is_layout_table(t) for t in node.find_parents("table")) and not _is_layout_table(node):  # type: ignore[union-attr]
         md = _table_to_markdown(node)  # type: ignore[arg-type]
         return f"\n\n{md}\n\n" if md else ""
@@ -847,6 +849,14 @@ def _tag_to_md_text(node: object, scraper: Optional[Scraper] = None) -> str:
     if node.name in _BLOCK_ELEMENTS:
         return "\n" + content + "\n"
     return content
+
+
+def _flatten_trivial_tables(table: Tag) -> None:
+    """Replace a one-cell table nested in a cell by its text, so a cell that only wraps a line does not add rows."""
+    for inner in reversed(table.find_all("table")):
+        cells = inner.find_all(["td", "th"])
+        if len(cells) <= 1 and len(inner.find_all("tr")) <= 1 and not inner.find("table"):
+            inner.replace_with(" ".join(inner.get_text(" ", strip=True).split()))
 
 
 def _is_layout_table(table: Tag) -> bool:
@@ -1766,6 +1776,9 @@ def _check_section_status(raw: str) -> Optional[str]:
     return None
 
 
+_RE_OPEN_QUOTE = re.compile(r'^["“]')
+
+
 def _classify_item(line: str) -> Optional[str]:
     """Classify a line as a list item type, or None if not a list item.
 
@@ -1780,6 +1793,7 @@ def _classify_item(line: str) -> Optional[str]:
     s = re.sub(r"^(\[\^\d+\]\s*)+", "", s)
     if s.startswith("[") and not s.startswith("[[") and not s.startswith("[^"):
         s = s[1:]
+    s = _RE_OPEN_QUOTE.sub("", s, count=1)  # "(1) ..." opens a quoted clause that is still a clause
     if RE_BN_DECIMAL_ITEM.match(s):
         return "bn_decimal"
     if RE_BN_ALPHA_ITEM.match(s):
@@ -1812,6 +1826,7 @@ def _item_marker(line: str) -> str:
     s = re.sub(r"^(\[\^\d+\]\s*)+", "", line.strip())
     if s.startswith("[") and not s.startswith("[[") and not s.startswith("[^"):
         s = s[1:]
+    s = _RE_OPEN_QUOTE.sub("", s, count=1)
     for pat in (
         RE_ALPHA_ITEM,
         RE_ROMAN_ITEM,
@@ -1857,6 +1872,10 @@ def _extract_item_content(line: str) -> str:
             break
     if s.startswith("[") and not s.startswith("[[") and not s.startswith("[^"):
         s = s[1:]
+    quote = ""
+    q = _RE_OPEN_QUOTE.match(s)
+    if q:
+        quote, s = q.group(0), s[q.end() :]
     for pat in (
         RE_ALPHA_ITEM,
         RE_ROMAN_ITEM,
@@ -1868,8 +1887,8 @@ def _extract_item_content(line: str) -> str:
     ):
         m = pat.match(s)
         if m:
-            return fn_prefix + m.group(2).strip()
-    return fn_prefix + s
+            return fn_prefix + quote + m.group(2).strip()
+    return fn_prefix + quote + s
 
 
 _RE_INLINE_ITEM_SEP = re.compile(
@@ -2744,10 +2763,12 @@ def _table_to_html(table: Tag) -> str:
     rows = []
     for tr in table.find_all("tr"):
         cells = []
+        if not tr.get_text(strip=True) and not tr.find(["img"]):
+            continue  # spacer row
         for td in tr.find_all(["td", "th"], recursive=False):
             attrs = "".join(f' {k}="{int(td[k])}"' for k in ("colspan", "rowspan") if str(td.get(k, "")).isdigit() and int(td[k]) > 1)
             tag = "th" if td.name.lower() == "th" else "td"
-            cells.append(f"<{tag}{attrs}>{_cell_html(td)}</{tag}>")
+            cells.append(f"<{tag}{attrs}>{re.sub(r'(?<=&quot;)\|$', '', _cell_html(td).rstrip())}</{tag}>")
         if cells:
             rows.append("<tr>" + "".join(cells) + "</tr>")
     return "<table>\n" + "\n".join(rows) + "\n</table>" if rows else ""
@@ -2767,6 +2788,7 @@ def _table_to_markdown(table: Tag) -> str:
     @param table  BeautifulSoup Tag for the <table> element.
     @return       GFM Markdown table string, or "" if the table has no content.
     """
+    _flatten_trivial_tables(table)
     if _table_grid_ragged(table):
         return _table_to_html(table)
     grid: dict[tuple[int, int], str] = {}
@@ -2787,7 +2809,8 @@ def _table_to_markdown(table: Tag) -> str:
             except (ValueError, TypeError):
                 rowspan = 1
             inner = "".join(_tag_to_md_text(c) for c in td.children)
-            text = re.sub(r"[\xa0​\s]+", " ", inner).strip().replace("|", "\\|")
+            text = re.sub(r"[\xa0​\s]+", " ", inner).strip()
+            text = re.sub(r'(?<=["”])\|$', "", text).replace("|", "\\|")  # a stray bar after the closing quote is source noise
             grid[(row_idx, col_idx)] = text
             for r in range(rowspan):
                 for c in range(colspan):
@@ -2940,6 +2963,8 @@ def html_to_markdown(
     """
 
     for table in details_div.find_all("table"):
+        if table.parent is None:
+            continue  # flattened into its parent table already
         table.replace_with(_table_to_markdown(table) + "\n")
 
     raw = _tag_to_md_text(details_div, scraper)
