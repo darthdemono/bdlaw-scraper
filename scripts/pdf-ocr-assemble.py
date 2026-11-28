@@ -4,7 +4,7 @@ usage: pdf-ocr-assemble.py HARVEST_ROOT
 Writes OCR_ROOT/review.csv (job, pdf, page, conf, flag) for every flagged page and OCR_ROOT/report.json (counts, confidence histogram).
 Held back (no .txt written, any stale one removed): PDFs with a missing, errored or review-flagged page, so they never reach Markdown until fixed by a redo.
 """
-import csv, json, sys
+import csv, json, os, sys
 from collections import Counter
 from pathlib import Path
 
@@ -26,7 +26,8 @@ for (job, rel), n in pages_of.items():
                     recs[r["p"]] = r
     if not recs:
         continue
-    bad = [p for p in range(1, n + 1) if p not in recs or recs[p].get("flag") in ("review", "error")]
+    blocking = ("error",) if os.environ.get("INCLUDE_FLAGGED") else ("review", "error")  # low-confidence pages are kept and listed in review.csv when INCLUDE_FLAGGED is set
+    bad = [p for p in range(1, n + 1) if p not in recs or recs[p].get("flag") in blocking]
     for p, r in recs.items():
         if r.get("conf") is not None:
             hist[int(r["conf"] // 10) * 10] += 1
