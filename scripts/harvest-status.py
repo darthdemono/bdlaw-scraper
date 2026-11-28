@@ -73,7 +73,7 @@ except Exception as e:
 tri = lines(T / "triage.csv")
 out.append(f"triage     {tri:,} PDFs sorted  [{js(T / 'status.json').get('state', 'done')}]")
 lt = lst.get("todo") or lst.get("done", 0)
-out.append(f"legacy     {leg:,}/{lt:,} ({100 * leg / lt:.1f}%)  {leg_rate:.0f}/min  eta {eta(lt - leg, leg_rate)}  [{active('bdlaw-harvest-legacy')}]" if lt else "legacy     not started")
+out.append(f"legacy     {leg:,}/{lt:,} ({100 * leg / lt:.1f}%)  {leg_rate:.0f}/min  eta {eta(lt - leg, leg_rate)}  [{active('bdlaw-harvest-legacy2')}]" if lt else "legacy     not started")
 o2 = js(root / "_ocr" / "status.json")
 if o2:
     cd, ct = o2.get("done", 0), o2.get("chunks", 0)
