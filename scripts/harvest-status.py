@@ -72,15 +72,23 @@ except Exception as e:
     out.append(f"downloads  db unreadable: {e}")
 tri = lines(T / "triage.csv")
 out.append(f"triage     {tri:,} PDFs sorted  [{js(T / 'status.json').get('state', 'done')}]")
-lt = lst.get("todo", 0)
+lt = lst.get("todo") or lst.get("done", 0)
 out.append(f"legacy     {leg:,}/{lt:,} ({100 * leg / lt:.1f}%)  {leg_rate:.0f}/min  eta {eta(lt - leg, leg_rate)}  [{active('bdlaw-harvest-legacy')}]" if lt else "legacy     not started")
-ot = ost.get("todo", 0)
-out.append(f"ocr        {ocr:,}/{ot:,} files, {opg:,}/{otp:,} pages ({100 * opg / otp:.1f}%)  {ocr_rate:.0f} pages/min  eta {eta(otp - opg, ocr_rate)}  [{active('bdlaw-harvest-ocr')}]" if ot else "ocr        not started")
-errs = sum(1 for l in open(T / "ocr.csv") if ",error," in l) if (T / "ocr.csv").exists() else 0
-errs += sum(1 for l in open(T / "legacy.csv") if ",error," in l) if (T / "legacy.csv").exists() else 0
-out.append(f"errors     {errs}")
+o2 = js(root / "_ocr" / "status.json")
+if o2:
+    cd, ct = o2.get("done", 0), o2.get("chunks", 0)
+    try:
+        el = max(now - time.mktime(time.strptime(o2["started"], "%Y-%m-%dT%H:%M:%S")), 1) / 60
+    except Exception:
+        el = 1
+    r2 = cd / el
+    out.append(f"ocr        {cd:,}/{ct:,} chunks ({100 * cd / max(ct, 1):.1f}%)  {r2 * 10:.0f} pages/min  eta {eta(ct - cd, r2)}  flagged {o2.get('flagged', 0):,}  [{o2.get('state')}; {o2.get('version')}]")
+else:
+    out.append("ocr        not started")
+errs = sum(1 for l in open(T / "legacy.csv") if ",error," in l) if (T / "legacy.csv").exists() else 0
+out.append(f"errors     {errs} (legacy)")
 md = sum(1 for _ in (root / "_md").rglob("*.md")) if (root / "_md").exists() else 0
 txt = sum(1 for _ in T.rglob("*.txt"))
-out.append(f"text/md    {txt:,} txt, {md:,} md   (run pdf-txt-to-md.py when legacy is done)")
+out.append(f"text/md    {txt:,} txt, {md:,} md")
 out.append(f"disk       {subprocess.run(['df', '-h', '--output=avail', str(root)], capture_output=True, text=True).stdout.split()[-1]} free")
 print("\n".join(out))
