@@ -106,6 +106,30 @@ def _rearrange(s):
 _WORDS = None
 
 
+_URL = re.compile(r"(?i)(^www\.|https?|@|\.(gov|com|org|net|bd|pdf|html?|php)\b)")
+_EXTRA = {"website", "email", "online", "gazette", "schedule", "section", "chapter", "download", "address", "mobile", "phone", "fax", "tel", "web", "page"}
+_SUFFIX = ("ing", "tion", "ment", "ness", "ed", "ly", "es", "s")
+
+
+def _english_word(w):
+    w = w.lower()
+    if w in _WORDS or w in _EXTRA:
+        return True
+    return any(w.endswith(x) and (w[: -len(x)] in _WORDS or w[: -len(x)] + "e" in _WORDS) for x in _SUFFIX)
+
+
+def _english_token(tok):
+    """a token that is plainly English or a URL: every alphabetic run of 4+ letters is a dictionary word, and there is at least one such run"""
+    if _URL.search(tok):
+        return True
+    runs = re.findall(r"[A-Za-z]+", tok)
+    long_ = [r for r in runs if len(r) >= 4]
+    if not long_ or re.search(r"[^\x00-\x7f]", tok):
+        return False
+    _english("x")
+    return all(_english_word(r) for r in long_) and all(len(r) >= 4 or r.lower() in _WORDS for r in runs)
+
+
 def _english(tok):
     global _WORDS
     if _WORDS is None:
@@ -126,8 +150,7 @@ def convert(text):
         elif tok in _CACHE:
             out.append(_CACHE[tok])
         else:
-            core = re.sub(r"^\W+|\W+$", "", tok)
-            if core.isascii() and core.isalpha() and len(core) > 3 and _english(core):
+            if _english_token(tok):
                 r = tok
             else:
                 r = _rearrange(_main(tok))
