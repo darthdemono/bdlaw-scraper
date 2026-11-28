@@ -108,6 +108,7 @@ _WORDS = None
 
 _URL = re.compile(r"(?i)(^www\.|https?|@|\.(gov|com|org|net|bd|pdf|html?|php)\b)")
 _EXTRA = {"website", "email", "online", "gazette", "schedule", "section", "chapter", "download", "address", "mobile", "phone", "fax", "tel", "web", "page"}
+_ABBR = {"no", "nos", "ltd", "dr", "mr", "mrs", "ms", "md", "bd", "pvt", "co", "inc", "etc", "vs", "tk", "sl", "pdf"}
 _SUFFIX = ("ing", "tion", "ment", "ness", "ed", "ly", "es", "s")
 
 
@@ -121,6 +122,9 @@ def _english_word(w):
 def _english_token(tok):
     """a token that is plainly English or a URL: every alphabetic run of 4+ letters is a dictionary word, and there is at least one such run"""
     if _URL.search(tok):
+        return True
+    core = re.sub(r"^[^A-Za-z]+|[^A-Za-z]+$", "", tok)
+    if re.fullmatch(r"[IVXLCDM]{2,}", core) or core.lower() in _ABBR:  # roman numerals and common abbreviations set in the English font
         return True
     runs = re.findall(r"[A-Za-z]+", tok)
     long_ = [r for r in runs if len(r) >= 4]
