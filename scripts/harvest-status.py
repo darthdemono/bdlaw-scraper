@@ -73,12 +73,13 @@ except Exception as e:
 tri = lines(T / "triage.csv")
 out.append(f"triage     {tri:,} PDFs sorted  [{js(T / 'status.json').get('state', 'done')}]")
 lt = lst.get("todo") or lst.get("done", 0)
-out.append(f"legacy     {leg:,}/{lt:,} ({100 * leg / lt:.1f}%)  {leg_rate:.0f}/min  eta {eta(lt - leg, leg_rate)}  [{active('bdlaw-harvest-legacy2')}]" if lt else "legacy     not started")
+out.append(f"legacy     {leg:,}/{lt:,} ({100 * leg / lt:.1f}%)  {leg_rate:.0f}/min  eta {eta(lt - leg, leg_rate)}  [{('active' if any(active(u) == 'active' for u in ('bdlaw-harvest-legacy3', 'bdlaw-harvest-legacy2')) else 'inactive')}]" if lt else "legacy     not started")
 o2 = js(root / "_ocr" / "status.json")
 if o2:
     cd, ct = o2.get("done", 0), o2.get("chunks", 0)
     try:
-        el = max(now - time.mktime(time.strptime(o2["started"], "%Y-%m-%dT%H:%M:%S")), 1) / 60
+        ts = subprocess.run(["systemctl", "--user", "show", "bdlaw-harvest-ocr3", "-p", "ActiveEnterTimestamp", "--value"], capture_output=True, text=True).stdout.split()
+        el = max(now - time.mktime(time.strptime(" ".join(ts[1:3]), "%Y-%m-%d %H:%M:%S")), 1) / 60
     except Exception:
         el = 1
     r2 = cd / el
