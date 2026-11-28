@@ -2,7 +2,7 @@
 
 usage: pdf-legacy-to-txt.py HARVEST_ROOT OUT_ROOT   (resumable: an existing .txt is skipped; progress in OUT_ROOT/legacy.csv and legacy-status.json)
 """
-import csv, json, subprocess, sys, time
+import csv, json, os, subprocess, sys, time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -14,7 +14,7 @@ def one(a):
     job, rel = a
     from bdlaw_scraper.harvest import bijoy
     dest = out / job / (rel + ".txt")
-    if dest.exists():
+    if dest.exists() and not os.environ.get("LEGACY_FORCE"):
         return job, rel, "skip", 0
     try:
         raw = subprocess.run(["pdftotext", "-layout", str(root / job / rel), "-"], capture_output=True, text=True, timeout=300).stdout
