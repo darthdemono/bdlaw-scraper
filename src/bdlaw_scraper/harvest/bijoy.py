@@ -10,7 +10,7 @@ from pathlib import Path
 _M = json.loads((Path(__file__).with_name("bijoy_maps.json")).read_text(encoding="utf-8"))
 _PRE = [(re.compile(k), v) for k, v in _M["preConversionMap"]]
 # the gazette PDFs' font encodes these differently from the stock Bijoy table (checked against 51190_53642.pdf)
-_OVER = {chr(0xd0): "ণ্ড", chr(0xcd): "্ত", chr(0xff): "ক্ষ"}
+_OVER = {chr(0xd0): "ণ্ড", chr(0xcd): "্ত", chr(0xff): "ক্ষ", chr(0xf8): "্ল"}  # 0xf8 is the l-phala glyph in these gazettes (it printed ল্ল and শ্ল as স্ন)
 _M["conversionMap"] = [(k, _OVER.get(k, v)) for k, v in _M["conversionMap"]] + [(k, v) for k, v in _OVER.items() if k not in dict(_M["conversionMap"])]
 _MAIN = dict(_M["conversionMap"])
 _MAIN_RE = re.compile("|".join(k for k, _ in _M["conversionMap"]))
@@ -110,6 +110,7 @@ _URL = re.compile(r"(?i)(^www\.|https?|@|\.(gov|com|org|net|bd|pdf|html?|php)\b)
 _EXTRA = {"website", "email", "online", "gazette", "schedule", "section", "chapter", "download", "address", "mobile", "phone", "fax", "tel", "web", "page"}
 _ABBR = {"no", "nos", "ltd", "dr", "mr", "mrs", "ms", "md", "bd", "pvt", "co", "inc", "etc", "vs", "tk", "sl", "pdf"}
 _SUFFIX = ("ing", "tion", "ment", "ness", "ed", "ly", "es", "s")
+_BIJOY_WORDS = {"aviv"}  # Bijoy for ধারা, and also an English word, so the dictionary test would keep it
 
 
 def _english_word(w):
@@ -127,6 +128,8 @@ def _english_token(tok):
     if re.fullmatch(r"[IVXLCDM]{2,}", core) or core.lower() in _ABBR:  # roman numerals and common abbreviations set in the English font
         return True
     runs = re.findall(r"[A-Za-z]+", tok)
+    if any(r.lower() in _BIJOY_WORDS for r in runs):
+        return False
     long_ = [r for r in runs if len(r) >= 4]
     if not long_ or re.search(r"[^\x00-\x7f]", tok):
         return False
@@ -144,20 +147,38 @@ def _english(tok):
     return tok.lower() in _WORDS
 
 
+_FUNC = {"the", "and", "of", "to", "in", "on", "at", "by", "for", "is", "as", "an", "or", "be", "it", "are", "was", "has", "had", "not", "all", "any", "its", "per", "no", "a", "i", "with", "from", "that", "this", "who", "may", "shall", "act", "law", "tax", "fee", "vat", "rule", "ltd", "inc", "co", "bd"}
+
+
+def _protected(toks):
+    """flags per token: plain English or URL, plus short function words that sit next to such a token ("of the Act")"""
+    flags = [bool(t) and not t.isspace() and _english_token(t) for t in toks]
+    words = [i for i, t in enumerate(toks) if t and not t.isspace()]
+    for order in (words, words[::-1]):
+        prev = None
+        for i in order:
+            core = re.sub(r"^[^A-Za-z]+|[^A-Za-z]+$", "", toks[i]).lower()
+            if not flags[i] and core in _FUNC and prev is not None and flags[prev] and toks[i].isascii():
+                flags[i] = True
+            prev = i
+    return flags
+
+
 def convert(text):
     for rx, v in _PRE:
         text = rx.sub(v, text)
+    toks = re.split(r"(\s+)", text)
+    flags = _protected(toks)
     out = []
-    for tok in re.split(r"(\s+)", text):
+    for tok, eng in zip(toks, flags):
         if not tok or tok.isspace():
+            out.append(tok)
+        elif eng:
             out.append(tok)
         elif tok in _CACHE:
             out.append(_CACHE[tok])
         else:
-            if _english_token(tok):
-                r = tok
-            else:
-                r = _rearrange(_main(tok))
+            r = _rearrange(_main(tok))
             if len(_CACHE) < 500000:
                 _CACHE[tok] = r
             out.append(r)
