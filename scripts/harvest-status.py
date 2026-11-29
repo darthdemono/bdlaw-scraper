@@ -86,6 +86,11 @@ if o2:
     out.append(f"ocr        {cd:,}/{ct:,} chunks ({100 * cd / max(ct, 1):.1f}%)  {r2 * 10:.0f} pages/min  eta {eta(ct - cd, r2)}  flagged {o2.get('flagged', 0):,}  [{o2.get('state')}; {o2.get('version')}]")
 else:
     out.append("ocr        not started")
+rf, pl = js(root / "_polish" / "refix-status.json"), js(root / "_polish" / "polish-status.json")
+if rf:
+    out.append(f"refix      {rf.get('done', 0):,}/{(rf.get('A', 0) + rf.get('B', 0)):,} Bijoy files redone  [{rf.get('state')}]")
+if pl:
+    out.append(f"polish     {pl.get('done', 0):,}/{pl.get('total', 0):,} cleaned and linked, {pl.get('links', 0):,} links  [{pl.get('state')}]")
 errs = sum(1 for l in open(T / "legacy.csv") if ",error," in l) if (T / "legacy.csv").exists() else 0
 out.append(f"errors     {errs} (legacy)")
 md = sum(1 for _ in (root / "_md").rglob("*.md")) if (root / "_md").exists() else 0
