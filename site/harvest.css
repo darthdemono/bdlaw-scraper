@@ -1,0 +1,17 @@
+article{font-size:1.02rem;line-height:1.75}
+/* plain numbered lists (callouts, preambles) look like the marker lists: grey bold marker, same spacing */
+article ol:not(.xl){padding-left:1.9em;margin:.8rem 0;list-style-position:outside}
+article ol:not(.xl)>li{margin:.3rem 0;padding-left:.2em}
+article ol:not(.xl)>li::marker{color:var(--gray);font-weight:600;font-variant-numeric:tabular-nums}
+article ol:not(.xl) ol:not(.xl){margin:.3rem 0}
+
+/* dictionary tables: term cell stays at the top of long definitions */
+article table td{vertical-align:top}
+article table td:first-child{min-width:9rem}
+/* Wilson glossary: native words that did not match their Latin spelling */
+article span.check{text-decoration:underline dashed;text-underline-offset:3px}
+article span[lang=ur],article span[lang=ar],article span[lang=fa]{font-size:1.15em}
+
+/* set-in blocks: a list after a lead-in that ends in a colon */
+.indent { margin-left: 2rem; }
+.indent > ol, .indent > ul { margin-top: .4rem; }
