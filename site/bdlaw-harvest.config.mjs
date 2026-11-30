@@ -7,7 +7,7 @@ export default {
   baseUrl: 'localhost:8090',
   content: '/mnt/wd-blue/BDLAW-harvest/_site-src', out: '/mnt/wd-blue/BDLAW-harvest/_site-dist', cache: '/mnt/wd-blue/BDLAW-harvest/_site-cache',
   ignore: ['private', 'templates', 'node_modules', 'Glossary.md', 'Law Dictionary.md', 'Latin Terms.md', 'Defined Terms', 'Wilson Glossary.md'],
-  customCss: '/home/darthdemono/Code/vellum/sites/bdlaw.css',
+  customCss: '/home/darthdemono/Code/penalcode-harvest/site/harvest.css',
   baseSize: '1.05rem',
   author: 'Jubair Hasan',
   authorUrl: 'https://darthdemono.com',
@@ -17,7 +17,7 @@ export default {
   keywords: ['Bangladesh law', 'acts', 'ordinances', 'statutes', 'bdlaws'],
   icon: { text: '§', bg: '#3C5A73', fg: '#F7F4EC', fontFamily: 'Noto Serif', dark: { bg: '#3C5A73', fg: '#F7F4EC' } }, // white section sign on blue in light and dark browser chrome alike
   search: { depth: 'meta' },
-  home: '/home/darthdemono/Code/vellum/sites/bdlaw-home.md',
+  home: '/home/darthdemono/Code/penalcode-harvest/site/harvest-home.md',
   indexSlug: 'bd-act-index',
   indexTitle: 'BD Act Index',
   indexAliases: ['act-index'], // the old address keeps working
