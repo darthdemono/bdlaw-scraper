@@ -13,6 +13,8 @@ root, audit = Path(sys.argv[1]), Path(sys.argv[2])
 T, MD, PO = root / "_text", root / "_md", root / "_polish"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 MARK = chr(0x9b8) + chr(0x9cd) + chr(0x9a8)
+# "THE" and "OF" converted as Bengali by the first conversion (English capitals set in a Bijoy font): ঞঐঊ, ওঘ ঞঐঊ, ঙঋ
+ENG_AS_BN = [" " + "".join(chr(c) for c in cps) + " " for cps in ((0x99e, 0x990, 0x98a), (0x993, 0x998), (0x999, 0x98b))]
 DAG = (chr(0x2020), chr(0x2021))
 
 
@@ -55,7 +57,9 @@ def fixB(a):
 def has_marker(p):
     try:
         t = p.read_text(encoding="utf-8", errors="replace")
-        return MARK in t or "aviv" in t
+        if os.environ.get("REFIX_ONLY_ENG"):  # second pass: only the English capitals set as Bengali
+            return any(w in t for w in ENG_AS_BN)
+        return MARK in t or "aviv" in t or any(w in t for w in ENG_AS_BN)
     except OSError:
         return False
 
@@ -67,7 +71,7 @@ def main():
     legacy = [(r[0], r[1]) for r in csv.reader(open(T / "legacy.csv")) if len(r) > 2 and r[2] == "ok"]
     A = [a for a in legacy if has_marker(T / a[0] / (a[1] + ".txt"))]
     B = []
-    for r in csv.reader(open(audit)):
+    for r in ([] if os.environ.get("REFIX_ONLY_ENG") else csv.reader(open(audit))):
         if len(r) >= 8 and float(r[4]) > 0.02 and float(r[2]) < 0.25:
             parts = r[0].split("/", 1)
             B.append((parts[0], parts[1][:-3] + ".pdf"))
