@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import html
 import re
+import unicodedata
 
 _DROP = "".join(map(chr, [*range(0, 9), 0x0b, 0x0c, *range(0x0e, 0x20), 0x200b, 0xfeff, 0xad, 0xfffd]))
 _CTRL = re.compile("[" + re.escape(_DROP) + "]")
@@ -19,7 +20,7 @@ _LEADER = re.compile(r"(?<![|\-])(?:\.[ \t]?){8,}|…{3,}|_{8,}|(?<![|:\-])-{8,}
 _COLNUM = re.compile(r"^\d+\. <!--n:\([০-৯\d]+\)--> (?:\([০-৯\d]+\)[ \t]*){2,}.*$", re.M)
 _BLANK = re.compile(r"\n{3,}")
 _GENERIC = re.compile(r"^(?:রেজিস্টার্ড নং.*|†iwR.*|Updated till.*|[\w.\-]+|[\w.\- ]*\d{6,}[\w.\- ]*)$")
-_BOILER = re.compile(r"(গেজেট|রেজিস্টার্ড|কর্তৃপক্ষ কর্তৃক|^website|প্রকাশিত|গণপ্রজাতন্ত্রী|Registered|GAZETTE|Authority)", re.I)
+_BOILER = re.compile(r"(গেজেট|রেজিস্টার্ড|কর্তৃপক্ষ কর্তৃক|^website|প্রকাশিত|গণপ্রজাতন্ত্রী|Registered|GAZETTE|Authority|মুদ্রণালয়|মুদ্রিত|উপপরিচালক|উপসচিব|বাংলাদেশ ফরম)", re.I)
 _MONTH = "জানুয়ারি|ফেব্রুয়ারি|মার্চ|এপ্রিল|মে|জুন|জুলাই|আগস্ট|সেপ্টেম্বর|অক্টোবর|নভেম্বর|ডিসেম্বর"
 _DATE = re.compile(rf"((?:{_MONTH})[ \t]+[০-৯]{{1,2}},[ \t]*[০-৯]{{4}})")
 _KEYWORD = re.compile(r"(প্রজ্ঞাপন|বিজ্ঞপ্তি|অধ্যাদেশ|প্রবিধানমালা|বিধিমালা|আদেশ|আইন)")
@@ -51,9 +52,62 @@ def clean_body(body: str) -> str:
     return _BLANK.sub("\n\n", "\n".join(out)).strip() + "\n"
 
 
+_BNDIG = str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯")
+_HEADDATE = re.compile(r"প্রকাশিত\s+(?:[^\s,]+,)?\s*([^\s,\d০-৯]{2,14})\s+([০-৯0-9]{1,2}),?\s*([০-৯0-9]{4})")
+_ENMONTH = {"january": "জানুয়ারি", "february": "ফেব্রুয়ারি", "march": "মার্চ", "april": "এপ্রিল", "may": "মে", "june": "জুন", "july": "জুলাই", "august": "আগস্ট", "september": "সেপ্টেম্বর", "october": "অক্টোবর", "november": "নভেম্বর", "december": "ডিসেম্বর"}
+_FOOTDATE = re.compile(r"গেজেট,?\s*(?:অতিরিক্ত,?\s*)?([^\s,\d০-৯]{2,14})\s+([০-৯0-9]{1,2}),\s*([০-৯0-9]{4})")
+
+def bad_gazette_title(t: str) -> bool:
+    return not t or "!--n" in t or bool(re.match(r"^(?:[\d০-৯]+[.\s]+)+", t)) or unicodedata.category(t[0]).startswith("M")
+
+
 def gazette_date(body: str) -> str:
+    """the issue date printed in the masthead ("প্রকাশিত বুধবার, মে ২০, ২০২০"), digits in Bengali; "" when none"""
+    m = _HEADDATE.search(body[:2500])
+    if m:
+        mon = m.group(1)
+        mon = _ENMONTH.get(mon.lower(), mon)
+        return f"{mon} {m.group(2).translate(_BNDIG)}, {m.group(3).translate(_BNDIG)}"
+    m = _FOOTDATE.search(body)
+    if m:
+        return f"{_ENMONTH.get(m.group(1).lower(), m.group(1))} {m.group(2).translate(_BNDIG)}, {m.group(3).translate(_BNDIG)}"
     m = _DATE.search(body[:1200])
     return m.group(1) if m else ""
+
+
+_REF = re.compile(r"নং\s*[০-৯0-9][০-৯0-9.\-/ ]{6,}[০-৯0-9]")
+
+
+def gazette_title(body: str) -> str:
+    """title of a gazette notice from its first lines: the subject after the file number, else the issuing office and the kind of notice; "" when nothing usable"""
+    text = re.sub(r"\s+", " ", re.sub(r"^#.*$|[#>*_\[\]|]", " ", body[:3500], flags=re.M)).strip()
+    m = _HEADDATE.search(text)
+    if not m:
+        return ""
+    rest = text[m.end():].lstrip(" ]")
+    rest = re.sub(r"^(?:গণপ্রজাতন্ত্রী\s+বাংলাদেশ\s+সরকার\s*)", "", rest)
+    r = _REF.search(rest[:600])
+    if r:
+        cand = rest[r.end():].strip(" :-")
+    else:
+        k = _KEYWORD.search(rest[:500])
+        cand = rest[max(0, k.start() - 60):] if k else rest
+    cand = re.sub(r"^[\d০-৯)(.\-/\s]+", "", re.sub(r"^[^\w]+", "", cand)).strip()
+    if len(cand) < 12:
+        return ""
+    if len(cand) > 100:
+        cand = cand[:100].rsplit(" ", 1)[0] + " …"
+    d = gazette_date(body)
+    return f"{cand} ({d})" if d else cand
+
+
+def garbled(body: str) -> bool:
+    """a text layer that is mostly symbols or Latin look-alikes of Bengali: unreadable, goes to the OCR queue instead of the library"""
+    from .lint import quality
+    s = body[:20000]
+    letters = sum(c.isalpha() for c in s) or 1
+    bn = sum(chr(0x980) <= c <= chr(0x9ff) for c in s)
+    return quality(body) > 0.12 or (bn / letters < 0.1 and quality(body) > 0.06 and sum(c.isascii() and c.isalpha() for c in s) / letters > 0.6 and "<!--n" in s)
 
 
 def better_title(title: str, body: str) -> str:
@@ -61,7 +115,7 @@ def better_title(title: str, body: str) -> str:
         return title
     cand = ""
     for line in body.split("\n"):
-        t = re.sub(r"[#>*_\[\]|]", " ", line).strip()
+        t = re.sub(r"[#>*_\[\]|]", " ", re.sub(r"<!--n:[^>]*-->|^\s*\d+\.\s+", " ", line)).strip()
         if len(t) < 25 or _BOILER.search(t[:40]) or t.startswith("<"):
             continue
         m = _KEYWORD.search(t)
