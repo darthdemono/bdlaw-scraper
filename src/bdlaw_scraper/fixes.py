@@ -9,6 +9,7 @@ r"""Repairs for defect classes found by the library scan (03-12-2026). Pure func
 """
 from __future__ import annotations
 
+import datetime
 import html
 import re
 import unicodedata
@@ -156,13 +157,32 @@ _OTHER = (re.compile(r"(?<![0-9০-৯])[০-৯0-9]{1,2}\s?[-./]\s?(?:0?[1-9]|1
           re.compile(rf"(?i)(?:\b[0-9]{{1,2}}(?:\s?(?:st|nd|rd|th))?\s+(?:{_EM}),?|\b(?:{_EM})\s+[0-9]{{1,2}},)\s*((?:19|20)[0-9]{{2}})\b"))
 
 
+_MONTHS = ("জানুয়ারি", "ফেব্রুয়ারি", "মার্চ", "এপ্রিল", "মে", "জুন", "জুলাই", "আগস্ট", "সেপ্টেম্বর", "অক্টোবর", "নভেম্বর", "ডিসেম্বর")
+_MONTHNO = {**{n.lower(): i for i, n in enumerate(_EM.split("|"), 1)}, **{n: i for i, n in enumerate(_MONTHS, 1)}, "জানুয়ারী": 1, "ফেব্রুয়ারী": 2, "আগষ্ট": 8}
+_TOBN = str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯")
+
+
+def _masthead_date(raw: str) -> str:
+    """any full date -> the form the mastheads use ("মে ২০, ২০২০"); "" when no such day exists"""
+    t = raw.translate(_DIG)
+    nums = [int(n) for n in re.findall(r"\d+", t)]
+    month = next((no for name, no in _MONTHNO.items() if re.search(rf"(?<![\wঀ-৿]){name}(?![\wঀ-৿])", t.lower())), None)
+    day, year = nums[0], nums[-1]
+    month = month or nums[1]  # numeric dates are day first here
+    try:
+        datetime.date(year, month, day)
+    except ValueError:
+        return ""
+    return f"{_MONTHS[month - 1]} {day}, {year}".translate(_TOBN)
+
+
 def body_date(body: str) -> str:
     """the first full date printed near the top: used to file a notice that has no masthead date (never a year taken from an act's name)"""
     head = body[:5000]
     for rx in (_ISSUE, *_OTHER):
         for m in rx.finditer(head):
-            if 1947 <= int(m.groups()[-1].translate(_DIG)) <= 2026:
-                return m.group(0)
+            if 1947 <= int(m.groups()[-1].translate(_DIG)) <= 2026 and (d := _masthead_date(m.group(0))):
+                return d
     return ""
 
 

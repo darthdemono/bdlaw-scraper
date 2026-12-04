@@ -29,7 +29,7 @@ def test_titles():
 
 
 def test_filing_not_by_act_year():
-    assert body_date("অংশীদারি আইন, ১৯৩২ তারিখ ২৫ মার্চ ২০২১") == "২৫ মার্চ ২০২১"
+    assert body_date("অংশীদারি আইন, ১৯৩২ তারিখ ২৫ মার্চ ২০২১") == "মার্চ ২৫, ২০২১"
     assert place("dppold/x/1_2.md", "", "অংশীদারি আইন, ১৯৩২ এর অধীন বিজ্ঞপ্তি", "বিজ্ঞপ্তি")[0][1] == "Undated"
     assert place("dppold/x/1_2.md", "", "অংশীদারি আইন, ১৯৩২ এর অধীন বিজ্ঞপ্তি", "তারিখ ২৫ মার্চ ২০২১")[0][1] == "2021"
     assert place("bdcode/2024-01-x.md", "year: 2024", "The Foreign Marriage Act, 1903", "")[0][2] == "1903"
@@ -50,8 +50,8 @@ def test_capital_names_and_article():
 
 
 def test_numeric_date():
-    assert body_date("তারিখ ২০-৬-২০০৫ অনুযায়ী") == "২০-৬-২০০৫"
-    assert body_date("dated 14th May, 2019") == "14th May, 2019"
+    assert body_date("তারিখ ২০-৬-২০০৫ অনুযায়ী") == "জুন ২০, ২০০৫"
+    assert body_date("dated 14th May, 2019") == "মে ১৪, ২০১৯"
 
 
 def test_tidy_and_title_cut():
@@ -86,3 +86,11 @@ def test_garble_score_and_ocr_gate():
     bad = '! " # $% \' (! ): ্‌ ( -, ্থ ু*+ ৭ ( ): ! অ্ ' * 20
     assert garble(good) < 0.02 and garble(bad) > 0.5
     assert better_reading(bad, good) and not better_reading(good, bad) and not better_reading(bad, "শাখা")
+
+
+def test_body_date_is_written_like_a_masthead_date():
+    from bdlaw_scraper.fixes import body_date
+    assert body_date("তারিখ: ১৯-১১-২০০৭") == "নভেম্বর ১৯, ২০০৭"
+    assert body_date("Dated 3rd March, 2007") == "মার্চ ৩, ২০০৭"
+    assert body_date("১৯ নভেম্বর, ২০০৭") == "নভেম্বর ১৯, ২০০৭"
+    assert body_date("31-02-2007 then 01/03/2007") == "মার্চ ১, ২০০৭"
