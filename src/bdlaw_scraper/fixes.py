@@ -9,6 +9,7 @@ r"""Repairs for defect classes found by the library scan (03-12-2026). Pure func
 """
 from __future__ import annotations
 
+import html
 import re
 import unicodedata
 
@@ -181,3 +182,47 @@ def clean_title(title: str) -> str:
     t = re.sub(r"^\s*(?:\d+\.\s+)+|^\d{0,2}\[", "", t)
     t = re.sub(r"^[ঁ-ঃা-্ৗ]+\S*\s*", "", t)  # starts in the middle of a word
     return " ".join(t.split()).strip(" -:,")
+
+
+def cut_title(t: str, n: int = 100) -> str:
+    """shorten at a word boundary and say so with an ellipsis"""
+    return t if len(t) <= n else t[:n].rsplit(" ", 1)[0].rstrip(" ,;:-") + " …"
+
+
+_ENTITY = re.compile(r"&(?:nbsp|quot|amp(?= )|#[0-9]{2,5});")
+_SENTENCE = re.compile(r"(?<=।) |(?<=[a-z\)\]]{2}\.) (?=[A-Z(\"“])|(?<=;) (?=\([a-z0-9ivx]{1,4}\) )")
+
+
+def _entity(m: re.Match) -> str:
+    c = " " if m.group(0) == "&nbsp;" else html.unescape(m.group(0))
+    return m.group(0) if c in "<>|#*_[]`" else c  # these would turn into markup
+
+
+def _paragraphs(line: str, step: int = 900) -> list[str]:
+    """one line of several thousand characters, cut into paragraphs at sentence ends"""
+    out, start = [], 0
+    for m in _SENTENCE.finditer(line):
+        if m.start() - start >= step and len(line) - m.end() >= step // 3:
+            out.append(line[start:m.start()])
+            start = m.end()
+    return [*out, line[start:]]
+
+
+def tidy(body: str) -> str:
+    """last pass over a repaired page: encoding leftovers, empty or skipping headings and walls of text"""
+    body = _ENTITY.sub(_entity, body.replace("\x0c", "\n"))
+    body = re.sub(r"[\x00-\x08\x0b\x0e-\x1f\x7f​⁠﻿­‪-‮⸻]", "", body)  # the zero width joiners Bengali needs stay
+    body = re.sub(r"(?<![\d.])(\d{1,2}) (st|nd|rd|th)\b", r"\1\2", body)
+    out, last = [], 0
+    for line in body.split("\n"):
+        if re.fullmatch(r"#{1,6}[ \t]*", line):
+            continue
+        h = re.match(r"(#{1,6}) ", line)
+        if h:
+            last = min(len(h.group(1)), last + 1) if last else len(h.group(1))
+            line = "#" * last + line[len(h.group(1)):]
+        elif len(line) > 3000 and not line.lstrip().startswith(("|", "<", ">", "[^")):
+            out.append("\n\n".join(_paragraphs(line)))
+            continue
+        out.append(line)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out))

@@ -1,4 +1,4 @@
-from bdlaw_scraper.fixes import body_date, clean_title, fix_english_glyphs, fix_html, fix_quote, fix_ru, strip_furniture, with_company
+from bdlaw_scraper.fixes import cut_title, tidy, body_date, clean_title, fix_english_glyphs, fix_html, fix_quote, fix_ru, strip_furniture, with_company
 from bdlaw_scraper.library import place
 
 
@@ -52,3 +52,12 @@ def test_capital_names_and_article():
 def test_numeric_date():
     assert body_date("তারিখ ২০-৬-২০০৫ অনুযায়ী") == "২০-৬-২০০৫"
     assert body_date("dated 14th May, 2019") == "14th May, 2019"
+
+
+def test_tidy_and_title_cut():
+    assert cut_title("word " * 30).endswith("word …") and cut_title("short") == "short"
+    b = tidy("# A\n\n### B\n\n##\n\nthe 21 st day&nbsp;of&#8217;s &lt;b&gt; ক্‍\n")
+    assert b == "# A\n\n## B\n\nthe 21st day of’s &lt;b&gt; ক্‍\n", repr(b)
+    wall = "This is a sentence of the wall. " * 200
+    cut = tidy(wall)
+    assert max(map(len, cut.split("\n"))) < 1500 and cut.replace("\n\n", " ") == wall

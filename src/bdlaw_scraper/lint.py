@@ -528,7 +528,9 @@ def derive_title(body: str, old: str, rel: str) -> str:
     for ln in body.split("\n"):
         t = re.sub(r"[#>*_\[\]|]", " ", ln).strip()
         if len(t) > 25 and sum(c.isalpha() for c in t) > 0.6 * len(t):
-            return re.sub(r"\s+", " ", t)[:100]
+            from .fixes import cut_title
+
+            return cut_title(re.sub(r"\s+", " ", t))
     return old
 
 
