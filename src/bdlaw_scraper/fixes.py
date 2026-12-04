@@ -1,0 +1,183 @@
+r"""Repairs for defect classes found by the library scan (03-12-2026). Pure functions, no file access.
+
+ - the "রু" glyph read as "রম্ন" (ফেব্রম্নয়ারি)
+ - English words converted as if they were Bijoy ("ঞযব ধহফ" -> "The and"): reversed only to a dictionary word next to Latin text
+ - printed-page furniture inside the text: price line, publisher line, gazette running header, "=12=" and ":3:" page markers
+ - stray HTML: table rows with no table (div wrappers are the site's indent blocks and stay)
+ - the closing quote read as "চ্"
+ - language tag, dates for filing, company name in generic notice titles
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+
+from .harvest import bijoy
+from .lint import english_words
+
+_LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+_REV: dict = {}
+for _ch in _LETTERS:
+    _u = bijoy._main(_ch)
+    if _u and all("ঀ" <= c <= "৿" for c in _u):  # a nukta letter may come as one or two code points
+        for _form in (_u, unicodedata.normalize("NFD", _u)):
+            _REV.setdefault(_form, _ch)
+for _one, _two in (("ড়", "ড়"), ("ঢ়", "ঢ়"), ("য়", "য়")):
+    for _x, _y in ((_one, _two), (_two, _one)):
+        if _x in _REV:
+            _REV.setdefault(_y, _REV[_x])
+_GLYPH = re.compile("|".join(sorted(map(re.escape, _REV), key=len, reverse=True)))
+_BNRUN = re.compile("(?:" + _GLYPH.pattern + "){2,}")
+_TOK = re.compile(r"\s+|[^\s]+")
+_SHORT = {"up", "of", "to", "in", "on", "at", "by", "is", "as", "an", "or", "be", "it", "no", "the", "and", "for"}
+
+
+def _latin(tok: str) -> bool:
+    return bool(re.search(r"[A-Za-z]{2,}", tok))
+
+
+def _decode(tok: str) -> str:
+    """the English reading of a token made only of letter glyphs, or "" """
+    m = re.fullmatch(r"([^ঀ-৿]*)([ঀ-৿]{2,})([^ঀ-৿]*)", tok)
+    if not m or not _BNRUN.fullmatch(m.group(2)):
+        return ""
+    w = "".join(_REV[g] for g in _GLYPH.findall(m.group(2)))
+    low = w.lower()
+    if not (w.islower() or w.isupper() or w.istitle()) or not (low in _SHORT or len(low) > 2 and low in english_words()):
+        return ""
+    return m.group(1) + w + m.group(3)
+
+
+_CAPS = re.compile(r"[^a-z]*[A-Z]{2,}[^a-z]*")
+
+
+def _name(tok: str) -> str:
+    """a proper name in capitals ("ঞঅঐগওগ" -> "TAHMIM"): no dictionary word, so it needs a capital-letter neighbour"""
+    m = re.fullmatch(r"([^\u0980-\u09ff]*)([\u0980-\u09ff]{3,})([^\u0980-\u09ff]*)", tok)
+    if not m or not _BNRUN.fullmatch(m.group(2)):
+        return ""
+    w = "".join(_REV[g] for g in _GLYPH.findall(m.group(2)))
+    return m.group(1) + w + m.group(3) if w.isupper() else ""
+
+
+def fix_english_glyphs(body: str) -> str:
+    out = []
+    for line in body.split("\n"):
+        if not re.search(r"[A-Za-z]{2}", line):
+            out.append(line)
+            continue
+        toks = _TOK.findall(line)
+        words = [i for i, t in enumerate(toks) if not t.isspace()]
+        for _ in range(3):  # a run of garbled words is reached from its English ends
+            changed = False
+            for k, i in enumerate(words):
+                near = [toks[words[j]] for j in (k - 1, k + 1) if 0 <= j < len(words)]
+                new = _decode(toks[i])
+                if not (new and any(map(_latin, near))):
+                    new = _name(toks[i]) if any(map(_CAPS.fullmatch, near)) else ""
+                if new:
+                    toks[i] = new
+                    changed = True
+            if not changed:
+                break
+        out.append(re.sub(r"(?<=[A-Za-z.,] )ধ(?= [A-Z][a-z])", "a", "".join(toks)))
+    return "\n".join(out)
+
+
+def fix_ru(s: str) -> str:
+    return s.replace("রম্ন", "রু")
+
+
+_PRICE = re.compile(r"(?:\([ \t]*[০-৯0-9][০-৯0-9, ]{0,8}\)[ \t]*)?মূল্য[ \t]*:[ \t]*টাকা[ \t]*[০-৯0-9]+(?:[.,/][০-৯0-9]{0,2}[-=]?)?(?:[ \t]*পয়সা)?")
+_PUBLISHER = re.compile(r"(?:(?:[^\s।]+[ \t]+){0,4}উপ-?(?:পরিচালক|নিয়ন্ত্রক)[^\n]{0,200}?)?(?:ফরম\S* ও (?:বিন )?প্রকাশনা অফিস[^\n]{0,60}?প্রকাশিত।?[ \t]*)?(?:বিন )?(?:web)?site[ \t]*:[ \t]*www\.bgpress\.gov\.bd\.?")
+_RUNHEAD = re.compile(r"(?:[০-৯]{1,6}[ \t]+)?বাংলাদেশ গেজেট,[ \t]*(?:অতিরিক্ত|অতিঃ)(?:[ \t]*সংখ্যা)?,[ \t]*[^\s,\d০-৯]{2,14}[ \t]+[০-৯0-9]{1,2},[ \t]*[০-৯0-9]{4}(?:[ \t]+[০-৯]{1,6}(?![০-৯.।)]))?")
+_PAGEMARK = re.compile(r"(?m)^[ \t]*=[ \t]*[০-৯0-9]{1,3}[ \t]*=[ \t]*$")
+_PAGECOLON = re.compile(r"(?<=[A-Za-z,;]) :\d{1,3}:(?= [A-Za-z])")
+
+
+def strip_furniture(body: str) -> str:
+    body = _PUBLISHER.sub("", body)
+    body = _PRICE.sub("", body)
+    body = _RUNHEAD.sub(" ", body)
+    body = _PAGEMARK.sub("", body)
+    body = _PAGECOLON.sub("", body)
+    return re.sub(r"(?<=\S)[ \t]{2,}", " ", body)
+
+
+def fix_html(body: str) -> str:
+    out, i = [], 0
+    lines = body.split("\n")
+    inside = False
+    while i < len(lines):
+        ln = lines[i]
+        if not inside and ln.lstrip().startswith("<tr") and "<table" not in ln:
+            run = []
+            while i < len(lines) and (lines[i].lstrip().startswith("<tr") or not lines[i].strip() and i + 1 < len(lines) and lines[i + 1].lstrip().startswith("<tr")):
+                if lines[i].strip():
+                    run.append(lines[i])
+                i += 1
+            if i < len(lines) and lines[i].strip() in ("<table>", "</table>"):  # a misplaced tag that belonged before the rows
+                i += 1
+            out += ["<table>", *run, "</table>"]
+            continue
+        inside = (inside or "<table" in ln) and "</table>" not in ln
+        out.append(ln)
+        i += 1
+    return "\n".join(out)
+
+
+def fix_quote(body: str) -> str:
+    return re.sub(r'(["“])([^"“”\n]{1,90}?)চ্(?=[\s,।;)])', r'\1\2”', body)
+
+
+def fix_text(body: str) -> str:
+    body = fix_ru(body)
+    body = fix_english_glyphs(body)
+    body = fix_quote(body)
+    body = fix_html(body)
+    body = strip_furniture(body)
+    return re.sub(r"\n{3,}", "\n\n", body)
+
+
+def language(body: str) -> str:
+    bn = len(re.findall(r"[ঀ-৿]", body))
+    en = len(re.findall(r"[A-Za-z]", body))
+    return "bn" if bn > en else "en"
+
+
+_BM = "জানুয়ারি|জানুয়ারী|ফেব্রুয়ারি|ফেব্রুয়ারী|মার্চ|এপ্রিল|মে|জুন|জুলাই|আগস্ট|আগষ্ট|সেপ্টেম্বর|অক্টোবর|নভেম্বর|ডিসেম্বর"
+_ISSUE = re.compile(rf"(?<![ঀ-৿])(?:([০-৯0-9]{{1,2}})\s*(?:{_BM}),?\s*|(?:{_BM})\s+[০-৯0-9]{{1,2}},\s*)((?:১৯|২০|19|20)[০-৯0-9]{{2}})(?![০-৯0-9])")
+_DIG = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
+
+
+_EM = "January|February|March|April|May|June|July|August|September|October|November|December"
+_OTHER = (re.compile(r"(?<![0-9০-৯])[০-৯0-9]{1,2}\s?[-./]\s?(?:0?[1-9]|1[0-2]|০?[১-৯]|১[০-২])\s?[-./]\s?((?:১৯|২০|19|20)[০-৯0-9]{2})(?![0-9০-৯])"),
+          re.compile(rf"(?i)(?:\b[0-9]{{1,2}}(?:\s?(?:st|nd|rd|th))?\s+(?:{_EM}),?|\b(?:{_EM})\s+[0-9]{{1,2}},)\s*((?:19|20)[0-9]{{2}})\b"))
+
+
+def body_date(body: str) -> str:
+    """the first full date printed near the top: used to file a notice that has no masthead date (never a year taken from an act's name)"""
+    head = body[:5000]
+    for rx in (_ISSUE, *_OTHER):
+        for m in rx.finditer(head):
+            if 1947 <= int(m.groups()[-1].translate(_DIG)) <= 2026:
+                return m.group(0)
+    return ""
+
+
+_COMPANY = re.compile(r"\b((?:[A-Z][A-Za-z0-9&.'()\-]*\s+){1,7}(?:LIMITED|Limited|LTD\.?|Ltd\.?|PLC))\b")
+
+
+def with_company(title: str, body: str) -> str:
+    """"NOTICE UNDER SECTION 289 ..." is the title of thousands of notices: the company tells them apart"""
+    if not re.match(r"(?i)\W*(?:advertisement of )?notice\b", title) or _COMPANY.search(title):
+        return title
+    m = _COMPANY.search(body[:4000])
+    return f"{title.rstrip(' …')}: {' '.join(m.group(1).split())}" if m else title
+
+
+def clean_title(title: str) -> str:
+    t = fix_ru(re.sub(r"<!--.*?(?:-->|$)|<sup>.*?</sup>|</?sup>", "", title))
+    t = re.sub(r"^\s*(?:\d+\.\s+)+|^\d{0,2}\[", "", t)
+    t = re.sub(r"^[ঁ-ঃা-্ৗ]+\S*\s*", "", t)  # starts in the middle of a word
+    return " ".join(t.split()).strip(" -:,")
