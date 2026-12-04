@@ -13,7 +13,7 @@ from pathlib import Path
 
 root = Path(sys.argv[1])
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from bdlaw_scraper.fixes import clean_title, fix_ru, fix_text, language, with_company
+from bdlaw_scraper.fixes import body_date, clean_title, fix_ru, fix_text, language, tidy, with_company
 from bdlaw_scraper.library import place, slug
 from bdlaw_scraper.lint import repair
 from bdlaw_scraper.linker import build_acts, link_document
@@ -78,7 +78,7 @@ def one(rel):
     h1 = re.match(r"\A\s*# ([^\n]*)\n", body)
     if new_title != title and h1 and (job == "dppold" or h1.group(1).strip().casefold() == title.strip().casefold() or sum(c.isalpha() for c in h1.group(1)) < 0.5 * max(len(h1.group(1)), 1)):  # the masthead or court heading is replaced by the real title
         body = re.sub(r"\A\s*# [^\n]*\n", lambda _m: "# " + new_title.replace("\\", "") + "\n", body, count=1)
-    gd = (gazette_date(body) or printed) if job == "dppold" else ""
+    gd = (gazette_date(body) or printed or body_date(body)) if job == "dppold" else ""  # the date that files the notice is also recorded on it
     new_title = with_company(clean_title(new_title), body) or new_title
     extra = [f'source: "{job}"', f'kind: "{KIND.get(job, job)}"'] + ([f'gazette_date: "{gd}"'] if gd else [])
     fm = re.sub(r"^title: .*$", lambda _m: "title: " + json.dumps(new_title, ensure_ascii=False), fm, count=1, flags=re.M) if tm else "title: " + json.dumps(new_title, ensure_ascii=False) + "\n" + fm
@@ -98,7 +98,7 @@ def one(rel):
     h = re.match(r"\A\s*# ([^\n]*)\n", body)
     if h and re.search(r"\.pdf$|^\d{2}-\d{2}-\d{4}-|^\d{4}-\d\d-\d\d-|^\d{5,}[_ ]|^[a-z]{3}\d{6}|রেজিস্টার্ড নং|Registered No|<!--", h.group(1)):  # a file name or the masthead as heading
         body = "# " + new_title.replace("\\", "") + "\n" + body[h.end():]
-    linked, n = link_document(body, ACTS)
+    linked, n = link_document(tidy(body), ACTS)
     out = write_unique("/".join(folders) + "/" + name + ".md", rel, "---\n" + fm + "\n---\n" + linked)
     agg: dict = {}
     for f in findings:
