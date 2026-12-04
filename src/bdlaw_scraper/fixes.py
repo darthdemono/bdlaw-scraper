@@ -186,6 +186,21 @@ def body_date(body: str) -> str:
     return ""
 
 
+_SUBJECT = re.compile(r"(?m)(?:^|।)\s*(?:(?:বিষয়|Subject|Sub)\s*[:ঃ-]+\s*)?([^।\n]{15,}?(?:প্রসঙ্গে|প্রসংগে))|(?:Subject|Sub)\s*:\s*([^\n]{15,}?)(?=[.।]\s|$)")
+
+
+def url_title(title: str, body: str, rel: str) -> str:
+    """a letterhead's web address is not a title: use the letter's subject, else the department and file name"""
+    if not re.match(r"(?i)\s*(?:www\.|https?://)", title):
+        return title
+    m = _SUBJECT.search(body[:4000])
+    if m:
+        s = " ".join((m.group(1) or m.group(2)).split())
+        return s if len(s) <= 110 else "… " + s[-110:].split(" ", 1)[-1]
+    parts = rel.split("/")
+    return f"{parts[-2].upper()} circular {parts[-1].removesuffix('.md')}"
+
+
 _COMPANY = re.compile(r"\b((?:[A-Z][A-Za-z0-9&.'()\-]*\s+){1,7}(?:LIMITED|Limited|LTD\.?|Ltd\.?|PLC))\b")
 
 

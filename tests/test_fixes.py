@@ -94,3 +94,11 @@ def test_body_date_is_written_like_a_masthead_date():
     assert body_date("Dated 3rd March, 2007") == "মার্চ ৩, ২০০৭"
     assert body_date("১৯ নভেম্বর, ২০০৭") == "নভেম্বর ১৯, ২০০৭"
     assert body_date("31-02-2007 then 01/03/2007") == "মার্চ ১, ২০০৭"
+
+
+def test_web_address_is_never_a_title():
+    from bdlaw_scraper.fixes import url_title
+    body = "বাংলাদেশ ব্যাংক প্রধান কার্যালয়।\nনির্বাচন উপলক্ষে আর্থিক প্রতিষ্ঠান বন্ধ রাখা প্রসঙ্গে | বাকি"
+    assert url_title("www.bangladeshbank.org.bd", body, "bb/c/fid/may07.md") == "নির্বাচন উপলক্ষে আর্থিক প্রতিষ্ঠান বন্ধ রাখা প্রসঙ্গে"
+    assert url_title("www.bb.org.bd", "nothing here", "bb/c/fid/may07.md") == "FID circular may07"
+    assert url_title("Real Act", body, "x/y.md") == "Real Act"

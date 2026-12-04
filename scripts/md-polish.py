@@ -13,7 +13,7 @@ from pathlib import Path
 
 root = Path(sys.argv[1])
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from bdlaw_scraper.fixes import body_date, clean_title, fix_ru, fix_text, language, tidy, with_company
+from bdlaw_scraper.fixes import body_date, clean_title, fix_ru, fix_text, language, tidy, with_company, url_title
 from bdlaw_scraper.library import place, slug
 from bdlaw_scraper.lint import repair
 from bdlaw_scraper.linker import build_acts, link_document
@@ -76,6 +76,7 @@ def one(rel):
     title = json.loads(tm.group(1)) if tm and tm.group(1).startswith('"') else (tm.group(1) if tm else "")
     job = rel.split("/")[0]
     new_title = (gazette_title(body) if job == "dppold" else "") or better_title("x" if job == "dppold" and bad_gazette_title(title) else title, body)
+    new_title = url_title(new_title, re.sub(r"\A\s*# [^\n]*\n", "", body), rel)
     h1 = re.match(r"\A\s*# ([^\n]*)\n", body)
     if new_title != title and h1 and (job == "dppold" or h1.group(1).strip().casefold() == title.strip().casefold() or sum(c.isalpha() for c in h1.group(1)) < 0.5 * max(len(h1.group(1)), 1)):  # the masthead or court heading is replaced by the real title
         body = re.sub(r"\A\s*# [^\n]*\n", lambda _m: "# " + new_title.replace("\\", "") + "\n", body, count=1)
