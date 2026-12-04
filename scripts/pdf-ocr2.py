@@ -116,7 +116,11 @@ def current(job, rel):
 
 def build_tasks():
     rows = [(r[0], r[1], int(r[2])) for r in csv.reader(open(root / "_text" / "triage.csv")) if r and r[4] in ("scan", "garbled")]
-    if (OCR / "text-defects.csv").exists():  # text layers with visual-order vowel signs and dropped reph: OCR is more faithful
+    if "--list" in sys.argv:  # only these PDFs (job, pdf, pages)
+        rows = []
+        with open(sys.argv[sys.argv.index("--list") + 1]) as fh:
+            rows = [(r[0], r[1], int(r[2])) for r in csv.reader(fh) if r]
+    elif (OCR / "text-defects.csv").exists():  # text layers with visual-order vowel signs and dropped reph: OCR is more faithful
         rows += [(r[0], r[1], int(r[2])) for r in csv.reader(open(OCR / "text-defects.csv")) if r]
     rows.sort(key=lambda r: r[2])  # smallest PDFs first, in order, so whole PDFs complete early and can be assembled
     tasks = []
@@ -138,7 +142,7 @@ def main():
         random.Random(3).shuffle(tasks)
         n = int(sys.argv[sys.argv.index("--sample") + 1])
         tasks = [(j, r, f, min(f + 0, l)) for j, r, f, l in tasks[:n]]  # one page per sampled chunk
-    st = OCR / "status.json"
+    st = OCR / ("status-list.json" if "--list" in sys.argv else "status.json")
     st.write_text(json.dumps({"state": "running", "chunks": len(tasks), "started": time.strftime("%FT%T"), "version": CFG["version"]}))
     done = flagged = 0
     with ProcessPoolExecutor(workers) as ex:
