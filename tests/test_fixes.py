@@ -61,3 +61,12 @@ def test_tidy_and_title_cut():
     wall = "This is a sentence of the wall. " * 200
     cut = tidy(wall)
     assert max(map(len, cut.split("\n"))) < 1500 and cut.replace("\n\n", " ") == wall
+
+
+def test_latin_font_words_are_not_converted():
+    from bdlaw_scraper.harvest import bijoy
+
+    xml = '<fontspec id="0" size="9" family="ABC+TimesNewRomanPSMT"/><fontspec id="1" size="9" family="XYZ+SutonnyMJ"/><text top="1" font="0"><b>Mr. Irfan Sheikh, 2026</b></text><text top="2" font="1">evsjv‡`k</text>'
+    keep = bijoy.latin_words(xml)
+    assert {"Irfan", "Sheikh", "2026"} <= keep
+    assert bijoy.convert("evsjv‡`k Irfan Sheikh, 2026", keep).endswith("Irfan Sheikh, 2026")

@@ -4,7 +4,7 @@ Character tables are in bijoy_maps.json, taken from the open-source bijoy2unicod
 local port that works per whitespace-delimited word so it stays linear on long documents).
 Pure-Latin tokens that are real English words (case-insensitive, /usr/share/dict/words) are left alone, since Bijoy PDFs mix in Times-font English.
 """
-import json, re
+import html, json, re
 from pathlib import Path
 
 _M = json.loads((Path(__file__).with_name("bijoy_maps.json")).read_text(encoding="utf-8"))
@@ -164,11 +164,27 @@ def _protected(toks):
     return flags
 
 
-def convert(text):
+_LATIN_FONT = re.compile(r"(?i)times|arial|calibri|cambria|verdana|tahoma|garamond|georgia|courier|century|helvetica|book ?antiqua|bookman|trebuchet")
+
+
+def _core(tok):
+    return re.sub(r"^[^A-Za-z0-9]+|[^A-Za-z0-9]+$", "", tok)
+
+
+def latin_words(xml):
+    """from `pdftohtml -xml` output: the words the PDF only ever prints in a Latin font, so they are never Bijoy"""
+    latin = {i for i, family in re.findall(r'<fontspec id="(\d+)"[^>]*family="([^"]*)"', xml) if _LATIN_FONT.search(family)}
+    seen = (set(), set())
+    for font, inner in re.findall(r'<text [^>]*font="(\d+)"[^>]*>(.*?)</text>', xml):
+        seen[font in latin].update(map(_core, html.unescape(re.sub(r"<[^>]+>", "", inner)).split()))
+    return frozenset(w for w in seen[1] - seen[0] if w and w.isascii())
+
+
+def convert(text, keep=frozenset()):
     for rx, v in _PRE:
         text = rx.sub(v, text)
     toks = re.split(r"(\s+)", text)
-    flags = _protected(toks)
+    flags = [f or bool(t) and t.isascii() and _core(t) in keep for t, f in zip(toks, _protected(toks))]
     out = []
     for tok, eng in zip(toks, flags):
         if not tok or tok.isspace():
