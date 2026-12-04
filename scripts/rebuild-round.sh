@@ -39,6 +39,13 @@ print("to rebuild", gone, "kept from OCR", kept)
 PY
 step markdown python3 "$R/scripts/pdf-txt-to-md.py" "$H/_text$N" "$H/_md$N" "$HOME/Documents/Shared/BDLAW/acts" > "$D/markdown.log" 2>&1
 fi
+L=$H/_text-legacy-fixed  # legacy PDFs reconverted separately; laid over an already prepared _md$N
+if [ -n "${CONVERTED:-}" ] && [ -d "$L" ]; then
+  while systemctl --user -q is-active bdlaw-legacy; do sleep 60; done
+  grep -q '"state": "done"' "$L/legacy-status.json" || { log "FAILED legacy reconversion incomplete"; exit 1; }
+  step overlay python3 "$R/scripts/legacy-overlay.py" "$H" "$L" "$H/_text$N" "$H/_md$N" > "$D/overlay.log" 2>&1
+  step legacy-markdown python3 "$R/scripts/pdf-txt-to-md.py" "$L" "$H/_md$N" "$HOME/Documents/Shared/BDLAW/acts" > "$D/legacy-markdown.log" 2>&1
+fi
 cp -n _polish/polish.csv "$D/polish-previous.csv"
 step polish python3 "$R/scripts/md-polish.py" "$H" --md "_md$N" --out "_library$N" --workers 3 > "$D/polish.log" 2>&1
 step dedupe python3 "$R/scripts/library-dedupe.py" "_library$N" "_library$N-dups" > "$D/dedupe.log" 2>&1
