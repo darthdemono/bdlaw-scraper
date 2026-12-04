@@ -70,3 +70,19 @@ def test_latin_font_words_are_not_converted():
     keep = bijoy.latin_words(xml)
     assert {"Irfan", "Sheikh", "2026"} <= keep
     assert bijoy.convert("evsjv‡`k Irfan Sheikh, 2026", keep).endswith("Irfan Sheikh, 2026")
+
+
+def test_title_never_starts_inside_a_word():
+    from bdlaw_scraper.polish import _from_word
+
+    assert _from_word("শেরে বাংলা নগর, ঢাকা। ফরম বিধিমালা", 8) == "ফরম বিধিমালা"
+    assert _from_word("alpha bravo charlie", 8) == "charlie" and _from_word("alpha bravo", 0) == "alpha bravo" and _from_word("alpha bravo", 6) == "bravo"
+
+
+def test_garble_score_and_ocr_gate():
+    from bdlaw_scraper.fixes import better_reading, garble
+
+    good = "গণপ্রজাতন্ত্রী বাংলাদেশ সরকার কৃষি মন্ত্রণালয় উপকরণ শাখা প্রজ্ঞাপন তারিখ। " * 20
+    bad = '! " # $% \' (! ): ্‌ ( -, ্থ ু*+ ৭ ( ): ! অ্ ' * 20
+    assert garble(good) < 0.02 and garble(bad) > 0.5
+    assert better_reading(bad, good) and not better_reading(good, bad) and not better_reading(bad, "শাখা")

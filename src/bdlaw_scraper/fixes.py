@@ -226,3 +226,17 @@ def tidy(body: str) -> str:
             continue
         out.append(line)
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out))
+
+
+_BAD_WORD = re.compile(r"^[ঁ-ঃা-ৌ্]|[া-ৌ]{3}|্[।,;:.)]?$|[া-ী][ি-ৈ]|^[^\w।(\[\"'“‘\-–—…]+$")
+
+
+def garble(text: str) -> float:
+    """share of words that cannot be read: a vowel sign at the start, a dangling hasanta, stacked vowel signs, or symbols only"""
+    words = re.sub(r"<[^>]*>|\[\[[^\]|]*\||\]\]|^[#>|*\-\d. ]+", " ", text, flags=re.M).split()
+    return sum(bool(_BAD_WORD.search(w)) for w in words) / len(words) if words else 1.0
+
+
+def better_reading(old: str, new: str) -> bool:
+    """OCR replaces a text layer only when it reads clearly better and has not lost the page"""
+    return len(new) >= 0.6 * len(old) and garble(new) <= 0.6 * garble(old)
