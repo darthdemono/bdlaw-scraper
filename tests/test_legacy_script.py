@@ -32,6 +32,9 @@ def test_overlay_drops_replaced_markdown_and_keeps_old_ocr(tmp_path):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(body)
     (tmp_path / "_ocr/j/b.pdf").mkdir(parents=True)
+    (tmp_path / "_ocr/j/a.pdf").mkdir()  # read again this round, so the new legacy text still replaces its page
+    (tmp_path / "_defects/autopilot").mkdir(parents=True)
+    (tmp_path / "_defects/autopilot/ocr-list.csv").write_text("j,a.pdf,1\n")
     (legacy / "legacy.csv").write_text("j,a.pdf,ok,3\nj,b.pdf,ok,3\n")
     assert overlay(tmp_path, legacy, ocr, md) == (1, 1)
     assert not (md / "j/a.md").exists() and (md / "j/b.md").exists() and (legacy / "j/b.pdf.txt.ocr-won").exists()
