@@ -1,6 +1,7 @@
 #!/bin/bash
 # Reconvert the legacy-font PDFs, rebuild Markdown, library and site beside the old ones, scan, and serve the result on 8090.
 # usage: rebuild-round.sh HARVEST_ROOT N      (writes _text$N _md$N _library$N _site-src$N _site-dist$N _defects/round$N)
+# CONVERTED=1: _md$N is already prepared, start at the polish step
 set -u
 H=$1 N=$2
 R=$(cd "$(dirname "$0")/.." && pwd)
@@ -8,10 +9,12 @@ V=$HOME/Code/vellum
 D=$H/_defects/round$N
 mkdir -p "$D" "$H/_text$N"
 cd "$H"
-for d in "_md$N" "_library$N" "_site-src$N" "_site-dist$N"; do [ ! -e "$d" ] || { echo "$d exists, pick another N" >&2; exit 1; }; done
+[ -n "${CONVERTED:-}" ] || [ ! -e "_md$N" ] || { echo "_md$N exists, pick another N" >&2; exit 1; }
+for d in "_library$N" "_site-src$N" "_site-dist$N"; do [ ! -e "$d" ] || { echo "$d exists, pick another N" >&2; exit 1; }; done
 log() { echo "$(date '+%F %T') $*" | tee -a "$D/status.log"; }
 step() { log "START $1"; shift; "$@" || { log "FAILED"; exit 1; }; log "DONE"; }
 
+if [ -z "${CONVERTED:-}" ]; then
 cp -n _text/triage.csv "_text$N/"
 step legacy python3 "$R/scripts/pdf-legacy-to-txt.py" "$H" "$H/_text$N" > "$D/legacy.log" 2>&1
 cp -al _md "_md$N" && find "_md$N" -maxdepth 1 -type f -delete  # links, so unchanged files cost no space
@@ -35,6 +38,7 @@ for r in csv.reader(open(h / f"_text{n}/legacy.csv")):
 print("to rebuild", gone, "kept from OCR", kept)
 PY
 step markdown python3 "$R/scripts/pdf-txt-to-md.py" "$H/_text$N" "$H/_md$N" "$HOME/Documents/Shared/BDLAW/acts" > "$D/markdown.log" 2>&1
+fi
 cp -n _polish/polish.csv "$D/polish-previous.csv"
 step polish python3 "$R/scripts/md-polish.py" "$H" --md "_md$N" --out "_library$N" --workers 3 > "$D/polish.log" 2>&1
 step dedupe python3 "$R/scripts/library-dedupe.py" "_library$N" "_library$N-dups" > "$D/dedupe.log" 2>&1
