@@ -1,0 +1,54 @@
+from bdlaw_scraper.fixes import body_date, clean_title, fix_english_glyphs, fix_html, fix_quote, fix_ru, strip_furniture, with_company
+from bdlaw_scraper.library import place
+
+
+def test_ru():
+    assert fix_ru("ফেব্রম্নয়ারি নিম্ন") == "ফেব্রুয়ারি নিম্ন"
+
+
+def test_english_glyphs():
+    assert fix_english_glyphs("Representation ড়ভ ঞযব People") == "Representation of The People"
+    assert fix_english_glyphs("ধহফ কথা বলে") == "ধহফ কথা বলে"  # no English neighbour: left alone
+
+
+def test_furniture():
+    s = strip_furniture("কথা। ( ১৭৩১৫ ) মূল্য : টাকা ৪.০০\n৯৯৪৬ বাংলাদেশ গেজেট, অতিরিক্ত, অক্টোবর ৮, ২০২০ ক্রম\n=12=\n")
+    assert "মূল্য" not in s and "বাংলাদেশ গেজেট" not in s and "=12=" not in s and "ক্রম" in s
+
+
+def test_html_and_quote():
+    assert fix_html("<tr><td>a</td></tr>\n<table>\nb").split() == ["<table>", "<tr><td>a</td></tr>", "</table>", "b"]
+    assert fix_html("<table>\n<tr><td>a</td></tr>\n</table>") == "<table>\n<tr><td>a</td></tr>\n</table>"
+    assert fix_quote('"একচ্যুয়ারিচ্ অর্থ') == '"একচ্যুয়ারি” অর্থ'
+
+
+def test_titles():
+    assert clean_title("1. <!--n:(২৬)--> মঞ্জুরী কমিশন") == "মঞ্জুরী কমিশন"
+    assert clean_title("া সে র পরিপন্থি") == "সে র পরিপন্থি"
+    assert with_company("NOTICE UNDER SECTION 289", "of ACME TRADING LIMITED are").endswith("ACME TRADING LIMITED")
+
+
+def test_filing_not_by_act_year():
+    assert body_date("অংশীদারি আইন, ১৯৩২ তারিখ ২৫ মার্চ ২০২১") == "২৫ মার্চ ২০২১"
+    assert place("dppold/x/1_2.md", "", "অংশীদারি আইন, ১৯৩২ এর অধীন বিজ্ঞপ্তি", "বিজ্ঞপ্তি")[0][1] == "Undated"
+    assert place("dppold/x/1_2.md", "", "অংশীদারি আইন, ১৯৩২ এর অধীন বিজ্ঞপ্তি", "তারিখ ২৫ মার্চ ২০২১")[0][1] == "2021"
+    assert place("bdcode/2024-01-x.md", "year: 2024", "The Foreign Marriage Act, 1903", "")[0][2] == "1903"
+
+
+def test_furniture_never_joins_lines():
+    s = strip_furniture("# রেজিস্টার্ড নং ডি এ-১\n\nবাংলাদেশ গেজেট, অতিরিক্ত, ফেব্রুয়ারি ২১, ২০১৪ সারসংক্ষেপ")
+    assert s.split("\n")[0] == "# রেজিস্টার্ড নং ডি এ-১" and "সারসংক্ষেপ" in s
+
+
+def test_imprint_keeps_text_before_the_name():
+    s = strip_furniture("সর্বমোট ভোটার সংখ্যা: ৬৩৩২৮৯ জন মোঃ নজরুল ইসলাম (উপসচিব), উপপরিচালক, বাংলাদেশ সরকারি মুদ্রণালয় কর্তৃক মুদ্রিত। website: www.bgpress.gov.bd")
+    assert "৬৩৩২৮৯ জন" in s and "bgpress" not in s and "নজরুল" not in s
+
+
+def test_capital_names_and_article():
+    assert fix_english_glyphs("up of ঞঅঐগওগ FOOD, ধ Private Limited") == "up of TAHMIM FOOD, a Private Limited"
+
+
+def test_numeric_date():
+    assert body_date("তারিখ ২০-৬-২০০৫ অনুযায়ী") == "২০-৬-২০০৫"
+    assert body_date("dated 14th May, 2019") == "14th May, 2019"
