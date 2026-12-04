@@ -19,7 +19,8 @@ from bdlaw_scraper.lint import repair
 from bdlaw_scraper.linker import build_acts, link_document
 from bdlaw_scraper.polish import better_title, clean_body, garbled, bad_gazette_title, gazette_date, gazette_title, other_legacy, strip_ctrl, too_small
 
-MD, PO = root / "_md", root / "_polish"
+MD = root / (sys.argv[sys.argv.index("--md") + 1] if "--md" in sys.argv else "_md")
+PO = root / "_polish"
 OUTNAME = sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else "_library"
 OUT = root / OUTNAME
 VAULT = Path.home() / "Documents/Shared/BDLAW/acts"
