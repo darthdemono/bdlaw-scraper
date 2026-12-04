@@ -78,6 +78,17 @@ def gazette_date(body: str) -> str:
 _REF = re.compile(r"নং\s*[০-৯0-9][০-৯0-9.\-/ ]{6,}[০-৯0-9]")
 
 
+def _from_word(text: str, at: int) -> str:
+    """text from about `at`, starting at a sentence or word boundary and never inside a word"""
+    if at <= 0:
+        return text
+    cut = text.rfind("। ", 0, at + 40)
+    if cut >= at:
+        return text[cut + 2:]
+    space = text.find(" ", at - 1)
+    return text[space + 1:] if space >= 0 else text
+
+
 def gazette_title(body: str) -> str:
     """title of a gazette notice from its first lines: the subject after the file number, else the issuing office and the kind of notice; "" when nothing usable"""
     text = re.sub(r"\s+", " ", re.sub(r"^#.*$|[#>*_\[\]|]", " ", body[:3500], flags=re.M)).strip()
@@ -91,7 +102,7 @@ def gazette_title(body: str) -> str:
         cand = rest[r.end():].strip(" :-")
     else:
         k = _KEYWORD.search(rest[:500])
-        cand = rest[max(0, k.start() - 60):] if k else rest
+        cand = _from_word(rest, k.start() - 60) if k else rest
     cand = re.sub(r"^[\d০-৯)(.\-/\s]+", "", re.sub(r"^[^\w]+", "", cand)).strip()
     if len(cand) < 12:
         return ""
@@ -119,7 +130,7 @@ def better_title(title: str, body: str) -> str:
         if len(t) < 25 or _BOILER.search(t[:40]) or t.startswith("<"):
             continue
         m = _KEYWORD.search(t)
-        cand = t[max(0, m.start() - 40):] if m and m.start() < 400 else t
+        cand = _from_word(t, m.start() - 40) if m and m.start() < 400 else t
         break
     cand = re.sub(r"\s+", " ", cand).strip()
     if len(cand) > 100:
