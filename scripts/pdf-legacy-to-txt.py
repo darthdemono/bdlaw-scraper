@@ -18,7 +18,8 @@ def one(a):
         return job, rel, "skip", 0
     try:
         raw = subprocess.run(["pdftotext", "-layout", str(root / job / rel), "-"], capture_output=True, text=True, timeout=300).stdout
-        txt = bijoy.convert(raw)
+        xml = subprocess.run(["pdftohtml", "-xml", "-i", "-stdout", "-q", str(root / job / rel)], capture_output=True, text=True, errors="replace", timeout=300).stdout
+        txt = bijoy.convert(raw, bijoy.latin_words(xml))  # words printed only in Latin fonts are English, not Bijoy
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(txt, encoding="utf-8")
         return job, rel, "ok", len(txt)
