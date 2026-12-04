@@ -13,6 +13,7 @@ from pathlib import Path
 
 root = Path(sys.argv[1])
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+from bdlaw_scraper.fixes import clean_title, fix_ru, fix_text, language, with_company
 from bdlaw_scraper.library import place, slug
 from bdlaw_scraper.lint import repair
 from bdlaw_scraper.linker import build_acts, link_document
@@ -26,6 +27,10 @@ KIND = {"dppold": "Gazette notification", "ain": "Law document", "bdcode": "Bang
 FM = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 BN0, BN1 = chr(0x980), chr(0x9ff)
 ACTS = None
+
+
+def fix_text_dates(body: str) -> str:
+    return fix_ru(body)
 
 
 def init():
@@ -62,7 +67,8 @@ def one(rel):
         return rel, "skip-other-encoding", 0, "", {}
     if rel.startswith("dppold/") and garbled(body):
         return rel, "skip-garbled", 0, "", {}
-    fixed, findings = repair("---\n" + fm + "\n---\n" + body, rel)
+    printed = gazette_date(fix_text_dates(body)) if rel.startswith("dppold/") else ""  # read before the running headers that carry it are removed
+    fixed, findings = repair("---\n" + fm + "\n---\n" + fix_text(body), rel)
     m2 = FM.match(fixed)
     fm, body = m2.group(1), fixed[m2.end():]
     tm = re.search(r'^title: (.*)$', fm, re.M)
@@ -72,7 +78,8 @@ def one(rel):
     h1 = re.match(r"\A\s*# ([^\n]*)\n", body)
     if new_title != title and h1 and (job == "dppold" or h1.group(1).strip().casefold() == title.strip().casefold() or sum(c.isalpha() for c in h1.group(1)) < 0.5 * max(len(h1.group(1)), 1)):  # the masthead or court heading is replaced by the real title
         body = re.sub(r"\A\s*# [^\n]*\n", lambda _m: "# " + new_title.replace("\\", "") + "\n", body, count=1)
-    gd = gazette_date(body) if job == "dppold" else ""
+    gd = (gazette_date(body) or printed) if job == "dppold" else ""
+    new_title = with_company(clean_title(new_title), body) or new_title
     extra = [f'source: "{job}"', f'kind: "{KIND.get(job, job)}"'] + ([f'gazette_date: "{gd}"'] if gd else [])
     fm = re.sub(r"^title: .*$", lambda _m: "title: " + json.dumps(new_title, ensure_ascii=False), fm, count=1, flags=re.M) if tm else "title: " + json.dumps(new_title, ensure_ascii=False) + "\n" + fm
     folders, name = place(rel, fm + "\n" + "\n".join(extra), new_title, body)
@@ -86,6 +93,11 @@ def one(rel):
         name = slug(new_title, rel)
     extra += [f'category: "{folders[0]}"', f'subtype: "{" / ".join(folders[1:-1]) if len(folders) > 2 else folders[-1]}"']
     fm = fm.rstrip() + "\n" + "\n".join(x for x in extra if x.split(":")[0] + ":" not in fm)
+    lang = "language: " + language(body)
+    fm = re.sub(r"^language: .*$", lang, fm, count=1, flags=re.M) if re.search(r"^language: ", fm, re.M) else fm + "\n" + lang
+    h = re.match(r"\A\s*# ([^\n]*)\n", body)
+    if h and re.search(r"\.pdf$|^\d{2}-\d{2}-\d{4}-|^\d{4}-\d\d-\d\d-|^\d{5,}[_ ]|^[a-z]{3}\d{6}|রেজিস্টার্ড নং|Registered No|<!--", h.group(1)):  # a file name or the masthead as heading
+        body = "# " + new_title.replace("\\", "") + "\n" + body[h.end():]
     linked, n = link_document(body, ACTS)
     out = write_unique("/".join(folders) + "/" + name + ".md", rel, "---\n" + fm + "\n---\n" + linked)
     agg: dict = {}

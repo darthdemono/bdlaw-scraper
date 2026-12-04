@@ -53,6 +53,12 @@ def _year(*texts: str) -> str:
     return "Undated"
 
 
+def _act_year(title: str, *fallback: str) -> str:
+    """an act is filed under the year in its own name (the last one: "Penal Code, 1860"); the upload year is only a fallback"""
+    named = YEAR.findall(re.sub(r"\d{4}-\d\d-\d\d[-\d]*", " ", title.translate(BN)))
+    return named[-1] if named else _year(*fallback)
+
+
 def _fm(fm: str, key: str) -> str:
     m = re.search(rf'^{key}: "?([^"\n]*)"?$', fm, re.M)
     return m.group(1).strip() if m else ""
@@ -102,8 +108,11 @@ def place(rel: str, fm: str, title: str, body: str) -> tuple[list[str], str]:
     if src == "dppold" and re.search(r"(?i)\b(?:Act|Ordinance|Order|Code),?\s+(?:No\.?\s*[IVXLC\d]+\s+of\s+)?\d{4}", title) and not re.search(r"[০-৯]", title[:20]):
         return ["Laws", "Acts and Ordinances", _year(year, title)], name
     if src == "dppold":
-        gd = _fm(fm, "gazette_date").translate(BN)
-        y = _year(gd, rel) if gd else _year(title.translate(BN))
+        from .fixes import body_date
+
+        # the issue date, else a full date in the text; never a bare year from the title or file name: that is an act, case or service number
+        gd = (_fm(fm, "gazette_date") or body_date(body)).translate(BN)
+        y = _year(gd)
         return ["Gazette", y, gazette_kind(title, body)], name
     if src == "scob":
         issue = (re.search(r"issue(\d+)", low) or [None, "?"])[1]
@@ -121,11 +130,11 @@ def place(rel: str, fm: str, title: str, body: str) -> tuple[list[str], str]:
         kind = "Press Releases" if "pressrelease" in low else "News" if "/news/" in low else "Other"
         return ["Publications", "BLAST", kind], name
     if src == "pakistancode":
-        return ["Laws", "Pakistan Code", _year(year, title)], name
+        return ["Laws", "Pakistan Code", _act_year(title, year)], name
     if src == "bdcode":
-        return ["Laws", "Bangladesh Code", _year(year, title)], name
+        return ["Laws", "Bangladesh Code", _act_year(title, year)], name
     if "bdlaws.minlaw.gov.bd/upload/act" in low:
-        return ["Laws", "Acts and Ordinances", _year(year, rel, title)], name
+        return ["Laws", "Acts and Ordinances", _act_year(title, year, rel)], name
     # courts, ain.bd and the Supreme Court site: rulings
     court = court_of(head)
     if court == "Court not stated":
