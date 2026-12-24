@@ -2768,7 +2768,8 @@ def _table_to_html(table: Tag) -> str:
         for td in tr.find_all(["td", "th"], recursive=False):
             attrs = "".join(f' {k}="{int(td[k])}"' for k in ("colspan", "rowspan") if str(td.get(k, "")).isdigit() and int(td[k]) > 1)
             tag = "th" if td.name.lower() == "th" else "td"
-            cells.append(f"<{tag}{attrs}>{re.sub(r'(?<=&quot;)\|$', '', _cell_html(td).rstrip())}</{tag}>")
+            cell = re.sub(r'(?<=&quot;)\|$', '', _cell_html(td).rstrip())
+            cells.append(f"<{tag}{attrs}>{cell}</{tag}>")
         if cells:
             rows.append("<tr>" + "".join(cells) + "</tr>")
     return "<table>\n" + "\n".join(rows) + "\n</table>" if rows else ""

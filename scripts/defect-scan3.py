@@ -32,7 +32,9 @@ def scan(p):
         if mid / len(rows2) > 0.6: add("two-column-page-layout-flattened-into-two-cell-table-rows", "high", f"{len(rows2)} rows, {mid} cut mid-sentence")
     if re.search(r"<tr>", body) and not re.search(r"<table", body): add("html-table-rows-without-opening-table-tag", "med")
     if re.search(r"(?m)^title:\s*\"?Supreme Court Online Bulletin", t): add("title-is-journal-masthead-text-supreme-court-online-bulletin", "med", re.search(r'(?m)^title:\s*"?(.{0,80})', t).group(1))
-    if rel.startswith(("Rulings/", "Law Reports/")) and len(body) > 60000 and len(re.findall(r"Present:?\s*(?:Mr\.?|Madam|Ms\.?)?\s*Justice", body)) >= 3: add("ruling-page-contains-3-or-more-separate-judgments", "high", f"{len(re.findall(r'Present:?\s*(?:Mr\.?|Madam|Ms\.?)?\s*Justice', body))} Present lines")
+    if rel.startswith(("Rulings/", "Law Reports/")) and len(body) > 60000:
+        presents = len(re.findall(r"Present:?\s*(?:Mr\.?|Madam|Ms\.?)?\s*Justice", body))
+        if presents >= 3: add("ruling-page-contains-3-or-more-separate-judgments", "high", f"{presents} Present lines")
     if re.search(r"(?m)^\s*=\s*\d{1,3}\s*=\s*$", body): add("page-number-marker-equals-n-equals-on-own-line", "med", re.search(r"(?m)^\s*=\s*\d{1,3}\s*=\s*$", body).group(0).strip())
     if len(re.findall(r"(?m)^\s*J\.?\s*$", body)) >= 3: add("judge-initial-J-alone-on-a-line-repeated", "low", f"{len(re.findall(r'(?m)^\s*J\.?\s*$', body))}x")
     if any("|" not in l and re.search(r"ক্রম\.?\s+(?:জেলা|উপজেলা|নাম|পদবি|নং)|ক্রমিক\s+নং\s+\S+\s+\S+\s+\S+", l) and len(l) > 200 for l in body.splitlines()): add("table-header-and-rows-flattened-into-one-text-line", "high")
